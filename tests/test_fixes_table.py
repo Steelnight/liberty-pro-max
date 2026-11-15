@@ -108,6 +108,7 @@ class FallbackTests(unittest.TestCase):
         'GTAIV_FF_SHADERS': 'the extended shaders, unfinished: no launcher option',
         'GTAIV_TURN_LOG': 'a log of the turn indicators for development',
         'GTAIV_PAD_FEEDBACK_LOG': "a log of what the DualSense option reads from the game, for development",
+        'GTAIV_NOW_PLAYING_LOG': "a log of the radio tracks the now playing option reads, for development",
         'GTAIV_MODS': "the General tab's Load mods (kModsKey), on, not a kFixes row",
         'GTAIV_SYSTEM_LANGUAGE': "the General tab's Language (kSystemLanguageKey), on, not a kFixes row",
         'GTAIV_LAUNCHER_LANGUAGE': "the launcher's explicit language choice (kGameLanguageKey), not a kFixes row",
