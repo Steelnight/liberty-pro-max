@@ -395,6 +395,22 @@ final class Engine: ObservableObject {
         try fm.moveItem(at: fusionData, to: resources.appendingPathComponent("fusionfix", isDirectory: true))
       }
     }.value
+    // The game's own logo as the app icon, made here from the player's files
+    // (so none ships). A failure keeps the default icon and doesn't stop the build.
+    let iconNote = await Task.detached {
+      do {
+        let logo = try await AppIcon.make(game: game, in: work.appendingPathComponent("icon", isDirectory: true))
+        let resources = staged.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        let target = resources.appendingPathComponent("AppIcon.icns")
+        try? FileManager.default.removeItem(at: target)
+        try FileManager.default.copyItem(at: logo, to: target)
+        return "== app icon: the game's logo"
+      } catch {
+        return "== app icon: the default (\(error.localizedDescription))"
+      }
+    }.value
+    say(iconNote)
     // AppleDouble "._" files (a Builder zip opened with an unzipper other than
     // Archive Utility, or an older release) are unsealed contents to codesign,
     // and extended attributes go too, quarantine with them.

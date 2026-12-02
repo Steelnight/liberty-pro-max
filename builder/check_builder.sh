@@ -8,12 +8,13 @@ trap 'rm -rf "$checks"' EXIT
 compile_check() {
   local name=$1 source
   local output=${2:-$checks/$name}
+  local extra=("${@:3}")
   local sources=()
   for source in builder/Sources/*.swift; do
     [[ $source == builder/Sources/App.swift ]] || sources+=("$source")
   done
   xcrun swiftc -warnings-as-errors -swift-version 5 -parse-as-library \
-    "${sources[@]}" "builder/Checks/$name.swift" -o "$output"
+    ${extra[@]+"${extra[@]}"} "${sources[@]}" "builder/Checks/$name.swift" -o "$output"
 }
 
 compile_app() {
@@ -62,8 +63,13 @@ case "${1:-}" in
     compile_check RadioRestorationCheck
     "$checks/RadioRestorationCheck" "$@"
     ;;
+  icon)
+    shift
+    compile_check IconCheck "$checks/IconCheck" -O
+    "$checks/IconCheck" "$@"
+    ;;
   *)
-    echo "Usage: builder/check_builder.sh [game PATCH_8 [GAME_FOLDER] | radio DATA1_DAT RESTORATION_RPF]" >&2
+    echo "Usage: builder/check_builder.sh [game PATCH_8 [GAME_FOLDER] | radio DATA1_DAT RESTORATION_RPF | icon GAME_FOLDER REFERENCE_ICONS]" >&2
     exit 2
     ;;
 esac
