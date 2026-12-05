@@ -17,6 +17,10 @@
 
 #import <AppKit/AppKit.h>
 
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -465,6 +469,8 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSTextField* preparing;
 @property(strong) NSStackView* stack;
 @property(strong) GtaivAchievementsTab* achievementsTab;
+@property(strong) NSTextField* netName;
+@property(strong) NSTextField* netHosts;
 @property(copy) NSString* folder;
 @property NSModalResponse response;
 @end
@@ -815,10 +821,12 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     [achievementsPane refreshIfChanged];
   }];
 
+  NSGridView* network = [self networkGrid:d];
+
   self.tabs = [NSTabView new];
   self.tabs.delegate = self;
   for (NSArray* tab in @[ @[ @"General", grid ], @[ @"Extras", extras ], @[ @"Achievements", self.achievementsTab.view ],
-                          @[ @"Advanced", advScroll ] ]) {
+                          @[ @"Network", network ], @[ @"Advanced", advScroll ] ]) {
     NSTabViewItem* item = [[NSTabViewItem alloc] initWithIdentifier:tab[0]];
     item.label = tab[0];
     NSView* page = [NSView new];
@@ -895,6 +903,89 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   [self.window center];
 }
 
+// This Mac's IPv4 addresses for the Network tab: the LAN's first, then a
+// VPN's (Tailscale's 100.64.0.0/10, ZeroTier and the like).
+static NSString* OwnAddresses() {
+  NSMutableArray<NSString*>* lan = [NSMutableArray new];
+  NSMutableArray<NSString*>* vpn = [NSMutableArray new];
+  ifaddrs* list = nullptr;
+  if (getifaddrs(&list) == 0) {
+    for (ifaddrs* i = list; i; i = i->ifa_next) {
+      if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET) continue;
+      if (!(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK)) continue;
+      const in_addr a = reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr;
+      char s[INET_ADDRSTRLEN];
+      if (!inet_ntop(AF_INET, &a, s, sizeof s)) continue;
+      NSString* addr = @(s);
+      const bool cgnat = (ntohl(a.s_addr) & 0xFFC00000u) == 0x64400000u;
+      if (cgnat || strncmp(i->ifa_name, "en", 2)) {
+        if (cgnat || !strncmp(i->ifa_name, "utun", 4) || !strncmp(i->ifa_name, "zt", 2) ||
+            !strncmp(i->ifa_name, "feth", 4))
+          if (![vpn containsObject:addr]) [vpn addObject:addr];
+      } else if (![lan containsObject:addr]) {
+        [lan addObject:addr];
+      }
+    }
+    freeifaddrs(list);
+  }
+  NSMutableArray<NSString*>* parts = [NSMutableArray new];
+  if (lan.count) [parts addObject:[NSString stringWithFormat:@"%@ (this network)", [lan componentsJoinedByString:@", "]]];
+  if (vpn.count) [parts addObject:[NSString stringWithFormat:@"%@ (VPN)", [vpn componentsJoinedByString:@", "]]];
+  return parts.count ? [parts componentsJoinedByString:@"\n"] : @"No network";
+}
+
+// The name the game gives the player when none is set (xlive.cpp's
+// PlayerName): the host name, dashes as spaces, 15 letters at most.
+static NSString* DefaultPlayerName() {
+  char h[256] = {};
+  gethostname(h, sizeof h - 1);
+  NSString* s = [[@(h) componentsSeparatedByString:@"."] firstObject] ?: @"";
+  s = [[s stringByReplacingOccurrencesOfString:@"-" withString:@" "] stringByReplacingOccurrencesOfString:@"_"
+                                                                                               withString:@" "];
+  if (s.length > 15) s = [s substringToIndex:15];
+  s = [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  return s.length ? s : @"Player";
+}
+
+// The Network tab: the multiplayer name and the hosts to join directly.
+- (NSGridView*)networkGrid:(NSUserDefaults*)d {
+  self.netName = [NSTextField textFieldWithString:[d stringForKey:kNetNameKey] ?: @""];
+  self.netName.placeholderString = DefaultPlayerName();
+  self.netHosts = [NSTextField textFieldWithString:[d stringForKey:kNetHostsKey] ?: @""];
+  self.netHosts.placeholderString = @"For example 100.101.102.103";
+  for (NSTextField* f in @[ self.netName, self.netHosts ])
+    [f.widthAnchor constraintEqualToConstant:320].active = YES;
+  auto note = [](NSString* text) {
+    NSTextField* t = [NSTextField wrappingLabelWithString:text];
+    t.textColor = NSColor.secondaryLabelColor;
+    t.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    t.preferredMaxLayoutWidth = kNoteWidth;
+    [t.widthAnchor constraintEqualToConstant:kNoteWidth].active = YES;
+    return t;
+  };
+  NSTextField* nameNote = note(@"The name other players see, up to 15 letters. Empty: the one shown, from this Mac's name.");
+  NSTextField* hostsNote = note(
+      @"On the same Wi-Fi leave this empty: the phone's Multiplayer > Player Match > LAN finds the games "
+      @"by itself. For a friend elsewhere, install Tailscale (or ZeroTier) on both Macs, then enter the "
+      @"host's address there; separate several with commas. The host leaves it empty.");
+  NSTextField* addresses = [NSTextField labelWithString:OwnAddresses()];
+  addresses.selectable = YES;
+  NSTextField* addrNote = note(@"Give the host's address to the players who join.");
+  NSGridView* g = [NSGridView gridViewWithViews:@[
+    @[ [self label:@"Player name:"], self.netName ],
+    @[ NSGridCell.emptyContentView, nameNote ],
+    @[ [self label:@"Join host:"], self.netHosts ],
+    @[ NSGridCell.emptyContentView, hostsNote ],
+    @[ [self label:@"This Mac:"], addresses ],
+    @[ NSGridCell.emptyContentView, addrNote ],
+  ]];
+  g.rowSpacing = 10;
+  g.columnSpacing = 10;
+  [g columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
+  g.rowAlignment = NSGridRowAlignmentFirstBaseline;
+  return g;
+}
+
 // Ray tracing on a GPU with MetalFX's denoiser: the denoiser takes the
 // anti-aliasing's place (the renderer replaces it), so its choices are off
 // and the note says why.
@@ -965,6 +1056,11 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   Store(d, kSkipIntroKey, @(self.skipIntro.state == NSControlStateValueOn));
   Store(d, kContinueKey, @(self.continueSave.state == NSControlStateValueOn));
   Store(d, kModsKey, @(self.mods.state == NSControlStateValueOn));
+  for (NSArray* pair in @[ @[ self.netName, kNetNameKey ], @[ self.netHosts, kNetHostsKey ] ]) {
+    NSString* v = [[pair[0] stringValue] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (v.length) [d setObject:v forKey:pair[1]];
+    else [d removeObjectForKey:pair[1]];
+  }
   Store(d, kShadowsKey, @(self.shadows.indexOfSelectedItem));
   Store(d, kReflectionsKey, @(self.reflections.indexOfSelectedItem));
   Store(d, kRayTracingKey, @(self.rayTracing.indexOfSelectedItem));
@@ -1164,20 +1260,22 @@ void RunLauncherIfWanted(int argc, char** argv) {
     l.folder = folder;
     [l build:d];
     // Dev aids: GTAIV_LAUNCHER_SNAPSHOT=file.png draws the window there
-    // (unshown) and exits, GTAIV_LAUNCHER_SNAPSHOT_EXTRAS and
-    // GTAIV_LAUNCHER_SNAPSHOT_ADVANCED its other tabs to their files;
+    // (unshown) and exits, GTAIV_LAUNCHER_SNAPSHOT_EXTRAS,
+    // GTAIV_LAUNCHER_SNAPSHOT_NETWORK and GTAIV_LAUNCHER_SNAPSHOT_ADVANCED
+    // its other tabs to their files;
     // GTAIV_LAUNCHER_AUTOPLAY=1 presses Play.
     if (const char* snap = std::getenv("GTAIV_LAUNCHER_SNAPSHOT")) {
       NSView* v = l.window.contentView;
       v.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-      const std::pair<int, const char*> shots[] = {
-          {0, snap},
-          {1, std::getenv("GTAIV_LAUNCHER_SNAPSHOT_EXTRAS")},
-          {2, std::getenv("GTAIV_LAUNCHER_SNAPSHOT_ADVANCED")},
+      const std::pair<NSString*, const char*> shots[] = {
+          {@"General", snap},
+          {@"Extras", std::getenv("GTAIV_LAUNCHER_SNAPSHOT_EXTRAS")},
+          {@"Network", std::getenv("GTAIV_LAUNCHER_SNAPSHOT_NETWORK")},
+          {@"Advanced", std::getenv("GTAIV_LAUNCHER_SNAPSHOT_ADVANCED")},
       };
       for (const auto& [tab, file] : shots) {
         if (!file) continue;
-        [l.tabs selectTabViewItemAtIndex:tab];
+        [l.tabs selectTabViewItemWithIdentifier:tab];
         [l.window layoutIfNeeded];
         NSBitmapImageRep* rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
         NSGraphicsContext* ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];

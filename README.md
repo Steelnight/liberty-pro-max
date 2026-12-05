@@ -51,6 +51,7 @@ For the iPad, the iPhone and the Apple TV, see [Install](#install).
 | **Language** | same as the system, English, French, German, Italian, Spanish, or Russian | the same |
 | **Fixes built in** | about 100 fixes (high frame rate physics, cameras, timers, lights, mirrors, water), each a switch in the launcher | the same |
 | **Extras** | the launcher's Extras tab, off until you turn them on: the episodes (their radio songs kept to their own episode, on), turn indicators, pad icons, DualSense triggers and light bar, the radio's song on screen, Spatial Audio (on), phone cheats, full damage, local achievements | the same, in the settings screen's Extras section, but Spatial Audio |
+| **Multiplayer** | the game's own LAN multiplayer, all modes, between Macs on one network or, over a VPN such as Tailscale, anywhere; the launcher's Network tab for the player name and the host to join | not tested |
 | **More options** | stun punch and executions on anyone, fast loading, continuing the last save, a mods folder, saves shared through iCloud Drive | the same |
 | **Controls** | keyboard and mouse, controllers | touch controls, controllers, keyboard |
 
@@ -104,6 +105,7 @@ iPad's touch controls are there too, but small on a phone).
 ## More
 
 - [Using it](docs/using.md): saves, the episodes, the game's language, your own music, mods, and what to do if something goes wrong.
+- [Multiplayer](docs/multiplayer.md): playing together on one network or over the internet.
 - [Fixes and options](docs/fixes-and-options.md): everything the launcher can switch.
 - [Known issues](docs/known-issues.md).
 - [Building by hand and how it works](docs/building.md).

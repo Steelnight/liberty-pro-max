@@ -144,6 +144,10 @@ inline void ApplyLauncherLanguage(NSUserDefaults* d) {
 }
 // The player's mods (mods.cpp).
 NSString* const kModsKey = @"Mods";
+// Network play (xlive's LAN layer): the player's name (empty: this Mac's
+// name) and the hosts to ask directly, beyond this network (empty: none).
+NSString* const kNetNameKey = @"NetworkName";
+NSString* const kNetHostsKey = @"NetworkHosts";
 // Advanced: 0 the game's own, 1 high.
 NSString* const kShadowsKey = @"ShadowResolution";
 NSString* const kReflectionsKey = @"ReflectionResolution";
@@ -568,6 +572,11 @@ void ApplyOptions(NSUserDefaults* d) {
   // The game's process reads the system's language itself (main.cpp).
   setenv("GTAIV_SYSTEM_LANGUAGE", [d boolForKey:kSystemLanguageKey] ? "1" : "0", 1);
   setenv("GTAIV_MODS", [d boolForKey:kModsKey] ? "1" : "0", 1);
+  for (NSArray* pair in @[ @[ kNetNameKey, @"GTAIV_NET_NAME" ], @[ kNetHostsKey, @"GTAIV_NET_HOSTS" ] ]) {
+    NSString* v = [[d stringForKey:pair[0]] ?: @""
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (v.length) setenv([pair[1] UTF8String], v.UTF8String, 1);
+  }
   setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);
   setenv("GTAIV_EXECUTIONS", [d boolForKey:kExecutionsKey] ? "1" : "0", 1);
   for (const Fix& f : kFixes) setenv(f.env, [d boolForKey:f.key] ? "1" : "0", 1);
