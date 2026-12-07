@@ -54,6 +54,8 @@ namespace recomp::gen {
 
 // language.cpp: the game in Chinese.
 bool ChineseText();
+// korean_patch.cpp: active KoreanPatch texture sync for PrintString.
+bool KoreanSyncRenderTexture(Ctx& c);
 
 namespace {
 
@@ -147,6 +149,7 @@ uint8_t FontForString(uint32_t str) {
 // 0088A1ED `mov cl, [00F3813D]`, the font PrintString is about to bind: cl
 // is that id, and the string it draws is at [esp+0x18].
 void hook_0088A1ED(Ctx& c) {
+  if (KoreanSyncRenderTexture(c)) return;
   c.ecx = (c.ecx & ~0xFFu) | FontForString(Rd32(c.esp + 0x18));
 }
 
