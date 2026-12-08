@@ -19,6 +19,11 @@ turn them on. The list and the toast style are on the **Achievements** tab.
 a switch. Most fixes follow FusionFix's and ZolikaPatch's (by what they do;
 their code is not used), some are this port's own.
 
+**MetalFX resolution** (with MetalFX or SMAA + MetalFX spatial
+anti-aliasing): the share of the screen the scene is drawn at before
+MetalFX scales it up, native, 67, 58 or 50%, or **Custom…**: a slider and a
+field beside the list for any whole percent from 50 to 100 (85% at first).
+
 On the iPad and iPhone the settings screen has the same in sections: **Game**
 (touch controls, continuing the last save, skipping the start screens, the
 game's language, mods, fast loading, stun punch and executions on anyone), **Extras**, **Graphics**

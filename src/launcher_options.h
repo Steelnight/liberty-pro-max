@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -25,7 +26,40 @@ NSString* const kFrameLimitKey = @"FrameLimit";
 const int kMacFrameLimits[] = {0, 30, 60, 120};
 NSString* const kMetalFXKey = @"MetalFX";      // earlier versions: on/off
 NSString* const kAntiAliasingKey = @"AntiAliasing";  // 0 off, 1 SMAA, 2 MetalFX, 3 TAA, 4 SMAA + MetalFX spatial
-NSString* const kMetalFXScaleKey = @"MetalFXScale";  // 0 native, 1 quality, 2 balanced, 3 performance
+// MetalFX's resolution, the share of the screen the scene is drawn at: the
+// codes stored, 0 native, 1 quality (67%), 2 balanced (58%), 3 performance
+// (50%), 4 the player's own (kMetalFXCustomScaleKey); kMetalFXScales lists
+// the fixed ones by size, as the launcher shows them.
+NSString* const kMetalFXScaleKey = @"MetalFXScale";
+const NSInteger kMetalFXCustomScale = 4;
+// The player's own resolution, in percent (kMetalFXCustomPercent's range).
+NSString* const kMetalFXCustomScaleKey = @"MetalFXCustomScale";
+const NSInteger kMetalFXCustomPercent[] = {50, 100};
+struct MetalFXScaleChoice {
+  NSInteger code;
+  const char* scale;  // RECOMP_RENDER_SCALE
+  NSString* title;
+};
+const MetalFXScaleChoice kMetalFXScales[] = {
+    {0, "1.0", @"Native (100%)"},
+    {1, "0.67", @"Quality (67%)"},
+    {2, "0.58", @"Balanced (58%)"},
+    {3, "0.5", @"Performance (50%)"},
+};
+// A stored code's scale (one not known: native).
+inline const char* RenderScaleFor(NSInteger code) {
+  for (const MetalFXScaleChoice& c : kMetalFXScales)
+    if (c.code == code) return c.scale;
+  return "1.0";
+}
+// The player's own resolution (percent, clamped to kMetalFXCustomPercent)
+// as RECOMP_RENDER_SCALE.
+inline std::string CustomRenderScale(NSInteger percent) {
+  const NSInteger p = std::clamp(percent, kMetalFXCustomPercent[0], kMetalFXCustomPercent[1]);
+  char s[8];
+  std::snprintf(s, sizeof s, "%.2f", double(p) / 100.0);
+  return s;
+}
 // The sharpening after TAA and MetalFX: 0 off, 1 low, 2 medium, 3 high.
 // (The key keeps its name from when it was TAA's only.)
 NSString* const kTaaSharpeningKey = @"TaaSharpening";
@@ -413,7 +447,7 @@ NSString* ModsFolder() {
 // The defaults of every option (the player's choices override them).
 void RegisterDefaults(NSUserDefaults* d) {
   NSMutableDictionary* defaults =
-      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
+      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kMetalFXCustomScaleKey : @85, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
   for (const Fix& f : kFixes) defaults[f.key] = @(f.on);
   for (const ShaderChoice& sc : kShaderChoices) defaults[sc.key] = @(sc.def);
   [d registerDefaults:defaults];
@@ -465,9 +499,12 @@ void ApplyOptions(NSUserDefaults* d) {
     case 2:
     case 4: {
       // MetalFX upscales: the scene drawn at this share of the screen.
-      static const char* const kScales[] = {"1.0", "0.67", "0.58", "0.5"};
       setenv("RECOMP_UPSCALER", [d integerForKey:kAntiAliasingKey] == 4 ? "metalfx-spatial" : "metalfx", 1);
-      setenv("RECOMP_RENDER_SCALE", kScales[std::clamp<NSInteger>([d integerForKey:kMetalFXScaleKey], 0, 3)], 1);
+      const NSInteger code = [d integerForKey:kMetalFXScaleKey];
+      setenv("RECOMP_RENDER_SCALE",
+             code == kMetalFXCustomScale ? CustomRenderScale([d integerForKey:kMetalFXCustomScaleKey]).c_str()
+                                         : RenderScaleFor(code),
+             1);
       break;
     }
     case 3: setenv("RECOMP_UPSCALER", "taa", 1); break;

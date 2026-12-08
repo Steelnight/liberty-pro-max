@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -422,6 +423,12 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSPopUpButton* language;
 @property(strong) NSPopUpButton* antialiasing;
 @property(strong) NSPopUpButton* metalfxScale;
+// MetalFX's resolution, the player's own (kMetalFXCustomScale): a slider and
+// a field for the percent beside the list, shown while it is chosen.
+@property(strong) NSSlider* metalfxCustom;
+@property(strong) NSTextField* metalfxCustomField;
+@property(strong) NSTextField* metalfxCustomUnit;
+@property(strong) NSStackView* metalfxRow;
 @property(strong) NSPopUpButton* sharpening;
 @property(strong) NSPopUpButton* consoleGamma;
 @property(strong) NSPopUpButton* colourFilter;
@@ -518,8 +525,45 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
                          selected:std::clamp<NSInteger>([d integerForKey:kAntiAliasingKey], 0, 4)];
   self.antialiasing.target = self;
   self.antialiasing.action = @selector(antialiasingChanged:);
-  self.metalfxScale = [self popup:@[ @"Native (100%)", @"Quality (67%)", @"Balanced (58%)", @"Performance (50%)" ]
-                         selected:std::clamp<NSInteger>([d integerForKey:kMetalFXScaleKey], 0, 3)];
+  {
+    // (Listed by size; each item's tag the code stored, kMetalFXScales.)
+    NSMutableArray<NSString*>* titles = [NSMutableArray array];
+    for (const MetalFXScaleChoice& c : kMetalFXScales) [titles addObject:c.title];
+    self.metalfxScale = [self popup:titles selected:0];
+    for (NSUInteger i = 0; i < std::size(kMetalFXScales); i++)
+      [self.metalfxScale itemAtIndex:NSInteger(i)].tag = kMetalFXScales[i].code;
+    [self.metalfxScale.menu addItem:NSMenuItem.separatorItem];
+    [self.metalfxScale addItemWithTitle:@"Custom…"];
+    self.metalfxScale.lastItem.tag = kMetalFXCustomScale;
+    if (![self.metalfxScale selectItemWithTag:[d integerForKey:kMetalFXScaleKey]]) [self.metalfxScale selectItemAtIndex:0];
+    self.metalfxScale.target = self;
+    self.metalfxScale.action = @selector(metalfxScaleChanged:);
+    const NSInteger percent = std::clamp([d integerForKey:kMetalFXCustomScaleKey], kMetalFXCustomPercent[0],
+                                         kMetalFXCustomPercent[1]);
+    self.metalfxCustom = [NSSlider sliderWithValue:double(percent)
+                                          minValue:double(kMetalFXCustomPercent[0])
+                                          maxValue:double(kMetalFXCustomPercent[1])
+                                            target:self
+                                            action:@selector(metalfxCustomSlid:)];
+    self.metalfxCustom.numberOfTickMarks = 6;  // every 10%
+    [self.metalfxCustom.widthAnchor constraintEqualToConstant:150].active = YES;
+    NSNumberFormatter* f = [NSNumberFormatter new];
+    f.allowsFloats = NO;
+    f.minimum = @(kMetalFXCustomPercent[0]);
+    f.maximum = @(kMetalFXCustomPercent[1]);
+    self.metalfxCustomField = [NSTextField textFieldWithString:[NSString stringWithFormat:@"%ld", (long)percent]];
+    self.metalfxCustomField.formatter = f;
+    self.metalfxCustomField.alignment = NSTextAlignmentRight;
+    self.metalfxCustomField.target = self;
+    self.metalfxCustomField.action = @selector(metalfxCustomTyped:);
+    [self.metalfxCustomField.widthAnchor constraintEqualToConstant:44].active = YES;
+    self.metalfxCustomUnit = [NSTextField labelWithString:@"%"];
+    self.metalfxRow = [NSStackView
+        stackViewWithViews:@[ self.metalfxScale, self.metalfxCustom, self.metalfxCustomField, self.metalfxCustomUnit ]];
+    self.metalfxRow.spacing = 8;
+    [self.metalfxRow setCustomSpacing:4 afterView:self.metalfxCustomField];
+    [self metalfxScaleChanged:nil];
+  }
   self.sharpening = [self popup:@[ @"Off", @"Low", @"Medium", @"High" ]
                        selected:std::clamp<NSInteger>([d integerForKey:kTaaSharpeningKey], 0, 3)];
   [self antialiasingChanged:nil];
@@ -572,7 +616,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ [self label:@"Frame limit:"], self.frameLimit ],
     @[ [self label:@"Anti-aliasing:"], self.antialiasing ],
     @[ NSGridCell.emptyContentView, self.denoiseNote ],
-    @[ [self label:@"MetalFX resolution:"], self.metalfxScale ],
+    @[ [self label:@"MetalFX resolution:"], self.metalfxRow ],
     @[ NSGridCell.emptyContentView, aaNote ],
     @[ [self label:@"Sharpening:"], self.sharpening ],
     @[ [self label:@"Console gamma:"], self.consoleGamma ],
@@ -816,6 +860,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 - (void)rayTracingChanged:(id)sender {
   const BOOL replaced = self.denoiser && self.rayTracing.indexOfSelectedItem > 0;
   for (NSPopUpButton* p in @[ self.antialiasing, self.metalfxScale, self.sharpening ]) p.enabled = !replaced;
+  self.metalfxCustom.enabled = self.metalfxCustomField.enabled = !replaced;
   [self.generalGrid cellForView:self.denoiseNote].row.hidden = !replaced;
 }
 // The line under the buttons: `text`, or none (nil). The window grows or
@@ -866,7 +911,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   Store(d, kFrameLimitKey, @(self.frameLimit.indexOfSelectedItem));
   [d setObject:LauncherLanguageCode(self.language.indexOfSelectedItem) forKey:kGameLanguageKey];
   Store(d, kAntiAliasingKey, @(self.antialiasing.indexOfSelectedItem));
-  Store(d, kMetalFXScaleKey, @(self.metalfxScale.indexOfSelectedItem));
+  Store(d, kMetalFXScaleKey, @(self.metalfxScale.selectedTag));
+  Store(d, kMetalFXCustomScaleKey, @(self.metalfxCustomPercent));
   Store(d, kTaaSharpeningKey, @(self.sharpening.indexOfSelectedItem));
   Store(d, kConsoleGammaKey, @(self.consoleGamma.indexOfSelectedItem));
   Store(d, kColourFilterKey, @(self.colourFilter.indexOfSelectedItem));
@@ -901,6 +947,29 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 // Sharpening follows TAA and MetalFX only: greyed with the others.
 - (void)antialiasingChanged:(id)sender {
   self.sharpening.enabled = SharpeningApplies(self.antialiasing.indexOfSelectedItem);
+}
+
+// MetalFX's own resolution: its slider and field shown while it is chosen.
+- (void)metalfxScaleChanged:(id)sender {
+  const BOOL hide = self.metalfxScale.selectedTag != kMetalFXCustomScale;
+  for (NSView* v in @[ self.metalfxCustom, self.metalfxCustomField, self.metalfxCustomUnit ]) v.hidden = hide;
+}
+
+// The slider and the field kept to the same whole percent.
+- (void)metalfxCustomSlid:(id)sender {
+  self.metalfxCustomField.integerValue = std::lround(self.metalfxCustom.doubleValue);
+}
+
+- (void)metalfxCustomTyped:(id)sender {
+  self.metalfxCustom.doubleValue = double(self.metalfxCustomPercent);
+  self.metalfxCustomField.integerValue = self.metalfxCustomPercent;
+}
+
+// The percent the field holds (the slider's if it holds none), in range.
+- (NSInteger)metalfxCustomPercent {
+  const NSInteger typed = self.metalfxCustomField.stringValue.length ? self.metalfxCustomField.integerValue
+                                                                     : std::lround(self.metalfxCustom.doubleValue);
+  return std::clamp(typed, kMetalFXCustomPercent[0], kMetalFXCustomPercent[1]);
 }
 
 - (void)tabView:(NSTabView*)tabView didSelectTabViewItem:(NSTabViewItem*)item {

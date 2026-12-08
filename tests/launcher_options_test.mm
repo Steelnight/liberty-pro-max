@@ -164,6 +164,51 @@ void TestConsoleGamma() {
   [d removePersistentDomainForName:@"launcher_options_test.gamma"];
 }
 
+// MetalFX's resolution: the codes stored by earlier versions keep their
+// scales (0-3), the list ordered by size with every code once, and
+// RECOMP_RENDER_SCALE set from the code; 4 the player's own percent.
+void TestMetalFXScales() {
+  EXPECT(std::strcmp(RenderScaleFor(0), "1.0") == 0);
+  EXPECT(std::strcmp(RenderScaleFor(1), "0.67") == 0);
+  EXPECT(std::strcmp(RenderScaleFor(2), "0.58") == 0);
+  EXPECT(std::strcmp(RenderScaleFor(3), "0.5") == 0);
+  EXPECT(std::strcmp(RenderScaleFor(42), "1.0") == 0);
+  EXPECT(kMetalFXCustomScale == 4);
+  double last = 2;
+  NSMutableSet* codes = [NSMutableSet set];
+  for (const MetalFXScaleChoice& c : kMetalFXScales) {
+    EXPECT(std::atof(c.scale) < last);
+    last = std::atof(c.scale);
+    [codes addObject:@(c.code)];
+  }
+  EXPECT(codes.count == std::size(kMetalFXScales));
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.metalfx"];
+  [d removePersistentDomainForName:@"launcher_options_test.metalfx"];
+  RegisterDefaults(d);
+  for (NSInteger aa : {2, 4})
+    for (const MetalFXScaleChoice& c : kMetalFXScales) {
+      [d setInteger:aa forKey:kAntiAliasingKey];
+      [d setInteger:c.code forKey:kMetalFXScaleKey];
+      unsetenv("RECOMP_RENDER_SCALE");
+      ApplyOptions(d);
+      const char* got = std::getenv("RECOMP_RENDER_SCALE");
+      EXPECT(got && std::strcmp(got, c.scale) == 0);
+    }
+  // The player's own: 85% by default, whole percents within 50-100.
+  EXPECT([d integerForKey:kMetalFXCustomScaleKey] == 85);
+  [d setInteger:4 forKey:kAntiAliasingKey];
+  [d setInteger:kMetalFXCustomScale forKey:kMetalFXScaleKey];
+  for (auto [percent, want] : {std::pair<NSInteger, const char*>{85, "0.85"}, {72, "0.72"}, {100, "1.00"},
+                               {50, "0.50"}, {20, "0.50"}, {140, "1.00"}}) {
+    [d setInteger:percent forKey:kMetalFXCustomScaleKey];
+    ApplyOptions(d);
+    const char* got = std::getenv("RECOMP_RENDER_SCALE");
+    EXPECT(got && std::strcmp(got, want) == 0);
+  }
+  for (const MetalFXScaleChoice& c : kMetalFXScales) EXPECT(c.code != kMetalFXCustomScale);
+  [d removePersistentDomainForName:@"launcher_options_test.metalfx"];
+}
+
 // The colour filter: unset by default (the game's, or natural with ray
 // tracing, the game decides), natural and cool when chosen.
 void TestColourFilter() {
@@ -362,6 +407,7 @@ int main() {
     TestClearedOnce();
     TestSharpening();
     TestConsoleGamma();
+    TestMetalFXScales();
     TestBloomOwnership();
     TestColourFilter();
     TestEpisodesNote();
