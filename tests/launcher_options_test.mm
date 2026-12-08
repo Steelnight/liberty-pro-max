@@ -231,6 +231,37 @@ void TestColourFilter() {
   [d removePersistentDomainForName:@"launcher_options_test.colour"];
 }
 
+// Frame generation: off by default and written always (a value from the
+// shell does not reach the game with it off); lower latency sets 2 frames
+// in flight, only with frame generation on (otherwise the runtime's own).
+void TestFrameGen() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.framegen"];
+  [d removePersistentDomainForName:@"launcher_options_test.framegen"];
+  RegisterDefaults(d);
+  EXPECT([kFrameGenKey isEqualToString:@"FrameGeneration"]);
+  EXPECT([kFrameGenLowLatencyKey isEqualToString:@"FrameGenerationLowLatency"]);
+  EXPECT([d integerForKey:kFrameGenKey] == 0);
+  EXPECT(![d boolForKey:kFrameGenLowLatencyKey]);
+  const char* want[] = {"off", "metalfx", "metalfx-full"};
+  for (NSInteger mode = 0; mode < 3; mode++)
+    for (BOOL low : {NO, YES}) {
+      [d setInteger:mode forKey:kFrameGenKey];
+      [d setBool:low forKey:kFrameGenLowLatencyKey];
+      setenv("RECOMP_FRAMEGEN", "stale", 1);
+      unsetenv("RECOMP_FRAMES_IN_FLIGHT");
+      unsetenv("GTAIV_FPS_REPORT");
+      ApplyOptions(d);
+      const char* got = std::getenv("RECOMP_FRAMEGEN");
+      EXPECT(got && std::strcmp(got, want[mode]) == 0);
+      const char* in_flight = std::getenv("RECOMP_FRAMES_IN_FLIGHT");
+      EXPECT(mode && low ? in_flight && std::strcmp(in_flight, "2") == 0 : in_flight == nullptr);
+      EXPECT(mode ? std::getenv("GTAIV_FPS_REPORT") != nullptr : std::getenv("GTAIV_FPS_REPORT") == nullptr);
+    }
+  EXPECT(std::strcmp(FrameGenFor(9), "off") == 0);
+  unsetenv("RECOMP_FRAMEGEN");
+  [d removePersistentDomainForName:@"launcher_options_test.framegen"];
+}
+
 bool Has(NSArray* a, NSString* k) { return [a containsObject:k]; }
 
 void TestLauncherLanguage() {
@@ -410,6 +441,7 @@ int main() {
     TestMetalFXScales();
     TestBloomOwnership();
     TestColourFilter();
+    TestFrameGen();
     TestEpisodesNote();
     TestTvDefaults();
     TestLauncherLanguage();

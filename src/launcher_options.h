@@ -25,6 +25,22 @@ NSString* const kVsyncKey = @"VerticalSync";  // 0 the game's setting, 1 on, 2 o
 NSString* const kFrameLimitKey = @"FrameLimit";
 const int kMacFrameLimits[] = {0, 30, 60, 120};
 NSString* const kMetalFXKey = @"MetalFX";      // earlier versions: on/off
+// Frame generation (the runtime's RECOMP_FRAMEGEN): 0 off, 1 MetalFX's
+// frame interpolation, one frame made between every two (2x), the made
+// frames at up to 1440x900 and filtered up (balanced); 2 the same at the
+// game's resolution. Offered where the GPU and system have it
+// (x86recomp's FrameGenSupported, runtime/gfx/frame_gen_support.h); the
+// game is then held to half the display's refresh rate, vsync on.
+NSString* const kFrameGenKey = @"FrameGeneration";
+inline const char* FrameGenFor(NSInteger mode) {
+  return mode == 1 ? "metalfx" : mode == 2 ? "metalfx-full" : "off";
+}
+// With frame generation, lower latency (YES): 2 frames queued ahead of the
+// display instead of the runtime's 3 (RECOMP_FRAMES_IN_FLIGHT). About a
+// refresh less between a frame and the display (M1, 60 Hz: 93 -> 75 ms),
+// but the CPU and GPU overlap less: with the GPU busy 26 ms a frame the
+// game fell from 30 to 24 fps, unevenly. Off by default.
+NSString* const kFrameGenLowLatencyKey = @"FrameGenerationLowLatency";
 NSString* const kAntiAliasingKey = @"AntiAliasing";  // 0 off, 1 SMAA, 2 MetalFX, 3 TAA, 4 SMAA + MetalFX spatial
 // MetalFX's resolution, the share of the screen the scene is drawn at: the
 // codes stored, 0 native, 1 quality (67%), 2 balanced (58%), 3 performance
@@ -512,6 +528,16 @@ void ApplyOptions(NSUserDefaults* d) {
     default: unsetenv("RECOMP_UPSCALER"); break;
   }
   setenv("RECOMP_SHARPNESS", SharpnessFor([d integerForKey:kTaaSharpeningKey]), 1);
+  // Always written, so that with Off a value from the shell does not reach
+  // the game.
+  setenv("RECOMP_FRAMEGEN", FrameGenFor([d integerForKey:kFrameGenKey]), 1);
+  if ([d integerForKey:kFrameGenKey] != 0) {
+    if ([d boolForKey:kFrameGenLowLatencyKey]) setenv("RECOMP_FRAMES_IN_FLIGHT", "2", 1);
+    // The frame rate, GPU time, display intervals and latency in the log
+    // every 5 s (present.cpp), beside frame generation's own report: what
+    // a report of how it played needs.
+    setenv("GTAIV_FPS_REPORT", "5", 0);
+  }
   if (const char* curve = OutputCurveFor([d integerForKey:kConsoleGammaKey]))
     setenv("RECOMP_OUTPUT_CURVE", curve, 1);
   else

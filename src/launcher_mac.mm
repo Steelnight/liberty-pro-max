@@ -38,6 +38,7 @@
 #include "runtime/gfx/prewarm.h"
 #include "runtime/gfx/rt_denoise.h"
 #include "runtime/gfx/rt_support.h"
+#include "runtime/gfx/frame_gen_support.h"
 
 namespace {
 
@@ -420,6 +421,9 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSPopUpButton* display;
 @property(strong) NSPopUpButton* vsync;
 @property(strong) NSPopUpButton* frameLimit;
+@property(strong) NSPopUpButton* frameGen;
+@property(strong) NSButton* frameGenLowLatency;
+@property(strong) NSTextField* frameGenNote;
 @property(strong) NSPopUpButton* language;
 @property(strong) NSPopUpButton* antialiasing;
 @property(strong) NSPopUpButton* metalfxScale;
@@ -518,6 +522,39 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
                   selected:std::clamp<NSInteger>([d integerForKey:kVsyncKey], 0, 2)];
   self.frameLimit = [self popup:@[ @"Off", @"30 fps", @"60 fps", @"120 fps" ]
                        selected:std::clamp<NSInteger>([d integerForKey:kFrameLimitKey], 0, 3)];
+  // Frame generation (kFrameGenKey): offered where MetalFX has the frame
+  // interpolator; the note says what the display's refresh makes of it.
+  const bool fgSupported = recomp::gfx::FrameGenSupportedHere();
+  self.frameGen = [self popup:@[ @"Off", @"MetalFX 2× (balanced)", @"MetalFX 2× (full resolution)" ]
+                     selected:fgSupported ? std::clamp<NSInteger>([d integerForKey:kFrameGenKey], 0, 2) : 0];
+  self.frameGen.enabled = fgSupported;
+  self.frameGen.target = self;
+  self.frameGen.action = @selector(frameGenChanged:);
+  self.frameGenLowLatency = [NSButton checkboxWithTitle:@"Lower latency (2 frames queued instead of 3)"
+                                                 target:nil
+                                                 action:nil];
+  self.frameGenLowLatency.state =
+      [d boolForKey:kFrameGenLowLatencyKey] ? NSControlStateValueOn : NSControlStateValueOff;
+  {
+    NSInteger hz = 60;
+    for (NSScreen* scr in NSScreen.screens) hz = std::max(hz, scr.maximumFramesPerSecond);
+    NSString* text =
+        fgSupported
+            ? [NSString stringWithFormat:@"Makes a frame between every two the game draws: the game runs at half the "
+                                         @"display's refresh (%ld fps) and is shown at %ld fps. The HUD is not "
+                                         @"interpolated. Vertical sync and the frame limit are set by it; about one "
+                                         @"refresh more latency. Balanced makes the in-between frames at up to "
+                                         @"1440×900 (about 8 ms a frame on an M1); full resolution costs about 14 ms "
+                                         @"at 1920×1200. Lower latency queues one frame less: about %ld ms less delay, "
+                                         @"but it needs spare GPU time (on an M1 at 1920×1200 the game fell from "
+                                         @"30 to 24 fps, unevenly).",
+                                         (long)(hz / 2), (long)hz, (long)std::lround(1000.0 / double(hz))]
+            : @"Needs macOS 26 or newer and a GPU with MetalFX frame interpolation.";
+    self.frameGenNote = [NSTextField wrappingLabelWithString:text];
+    self.frameGenNote.textColor = NSColor.secondaryLabelColor;
+    self.frameGenNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    self.frameGenNote.preferredMaxLayoutWidth = kNoteWidth;
+  }
   self.language = [self popup:LauncherLanguageTitles() selected:LauncherLanguageIndex(d)];
   self.antialiasing = [self popup:@[
     @"Off", @"SMAA (light)", @"MetalFX (temporal)", @"TAA (temporal, light)", @"SMAA + MetalFX spatial (fast)"
@@ -614,6 +651,9 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ NSGridCell.emptyContentView, self.overNotch ],
     @[ [self label:@"Vertical sync:"], self.vsync ],
     @[ [self label:@"Frame limit:"], self.frameLimit ],
+    @[ [self label:@"Frame generation:"], self.frameGen ],
+    @[ NSGridCell.emptyContentView, self.frameGenLowLatency ],
+    @[ NSGridCell.emptyContentView, self.frameGenNote ],
     @[ [self label:@"Anti-aliasing:"], self.antialiasing ],
     @[ NSGridCell.emptyContentView, self.denoiseNote ],
     @[ [self label:@"MetalFX resolution:"], self.metalfxRow ],
@@ -631,6 +671,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ [self label:@"Saves:"], savesFolder ],
   ]];
   grid.rowSpacing = 10;
+  [self frameGenChanged:nil];
   BOOL notch = NO;
   for (NSScreen* s in NSScreen.screens) notch = notch || s.safeAreaInsets.top > 0;
   [grid cellForView:self.overNotch].row.hidden = !notch;
@@ -909,6 +950,10 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   Store(d, kOverNotchKey, @(self.overNotch.state == NSControlStateValueOn));
   Store(d, kVsyncKey, @(self.vsync.indexOfSelectedItem));
   Store(d, kFrameLimitKey, @(self.frameLimit.indexOfSelectedItem));
+  if (self.frameGen.enabled) {
+    Store(d, kFrameGenKey, @(self.frameGen.indexOfSelectedItem));
+    Store(d, kFrameGenLowLatencyKey, @(self.frameGenLowLatency.state == NSControlStateValueOn));
+  }
   [d setObject:LauncherLanguageCode(self.language.indexOfSelectedItem) forKey:kGameLanguageKey];
   Store(d, kAntiAliasingKey, @(self.antialiasing.indexOfSelectedItem));
   Store(d, kMetalFXScaleKey, @(self.metalfxScale.selectedTag));
@@ -942,6 +987,15 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   Store(d, kSkipKey, @(self.skip.state == NSControlStateValueOn));
   [d synchronize];
   [self finishWithResponse:NSModalResponseOK];
+}
+
+// Frame generation sets vertical sync and the game's frame rate itself:
+// those choices greyed then; its latency choice greyed without it.
+- (void)frameGenChanged:(id)sender {
+  const bool off = self.frameGen.indexOfSelectedItem == 0;
+  self.vsync.enabled = off;
+  self.frameLimit.enabled = off;
+  self.frameGenLowLatency.enabled = self.frameGen.enabled && !off;
 }
 
 // Sharpening follows TAA and MetalFX only: greyed with the others.

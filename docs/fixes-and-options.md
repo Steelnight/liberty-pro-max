@@ -4,7 +4,8 @@ Apple TV now opens a remote-friendly launcher with Game, Graphics, Fixes and Ext
 
 The Mac's launcher has four tabs. **General**: the game folder, full screen
 or a window (on a display with a notch, also the whole screen), vertical sync,
-a frame limit (off, 30, 60 or 120 fps), anti-aliasing (TAA, SMAA, MetalFX)
+a frame limit (off, 30, 60 or 120 fps), frame generation (below),
+anti-aliasing (TAA, SMAA, MetalFX)
 with the MetalFX resolution and sharpening, the console gamma (off, the
 Xbox 360's or the PS3's contrast), the performance overlay,
 skipping the logo screens, continuing the last save, the game's language,
@@ -29,6 +30,36 @@ On the iPad and iPhone the settings screen has the same in sections: **Game**
 game's language, mods, fast loading, stun punch and executions on anyone), **Extras**, **Graphics**
 (resolution, anti-aliasing, sharpening, console gamma, frame limit, shadows, reflections, field of view,
 the performance overlay) and **Fixes**.
+
+**Frame generation** (macOS 26 or newer, on a GPU with MetalFX frame
+interpolation, Apple M1 included): MetalFX makes a frame between every two
+the game draws. The game is held to half the display's refresh rate (30 fps
+on a 60 Hz screen) and shown at the full rate (60 fps), vertical sync on; the
+launcher greys the vertical sync and frame limit choices then. The HUD is
+not interpolated: each frame's HUD is put over the frame made before it.
+The camera's motion comes from the scene's depth, refined where things move
+on their own (cars, people). **Balanced** makes the in-between frames at up
+to 1440×900 and filters them up (on an M1 about 8 ms of GPU time a frame);
+**full resolution** makes them at the game's resolution (about 14 ms at
+1920×1200). The game's own frame has to fit in what is left of two
+refreshes (33 ms at 60 Hz), so on an M1 keep the game's resolution at about
+1920×1200 or use MetalFX's resolution below native. The frames are shown a
+refresh later than without it. **Lower latency** (a checkbox under it)
+queues 2 frames ahead of the display instead of 3: about a refresh less
+delay (on an M1 at 60 Hz, 93 → 75 ms from a frame to the display), but the
+CPU and GPU overlap less, so it needs spare GPU time: outdoors at 1920×1200,
+with the GPU busy about 26 ms a frame, the game fell from 30 to 24 fps,
+unevenly. Off by default.
+
+For testing, the runtime reads `RECOMP_FRAMEGEN` (`metalfx`, `metalfx-full`
+or `off`), `RECOMP_FRAMEGEN_SCALE` (0.25–1, or `auto`),
+`RECOMP_FRAMEGEN_REFINE=0` (the camera's motion alone),
+`RECOMP_FRAMEGEN_DEBUG` (`hud`: the HUD's pixels tinted; `made`: only the
+made frames shown), `RECOMP_FRAMEGEN_DUMP=<folder>` with
+`RECOMP_FRAMEGEN_DUMP_EVERY=<n>` (a made frame and its inputs as PNGs) and
+`RECOMP_FRAMEGEN_EVAL=1` (frames made again from the frames around them and
+compared with them: PSNR in the log; with `RECOMP_FRAMEGEN_LIMIT=30` for
+evenly spaced frames).
 
 **Pad icons** need the other pads' button pictures, which the game does not
 have: the update folder's `update/pc/textures/buttons_360.wtd` must hold,
