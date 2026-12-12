@@ -615,80 +615,86 @@ void f_004151B0(Ctx& c) {
   if (AnticullOn()) {
     using namespace ::recomp::gen::native;
     const uint32_t vp = c.ecx;
-    const float cam[3] = {F(Rd<uint32_t>(vp + ac::kCameraPos)), F(Rd<uint32_t>(vp + ac::kCameraPos + 4)),
-                          F(Rd<uint32_t>(vp + ac::kCameraPos + 8))};
-    const float p[3] = {F(Rd<uint32_t>(c.esp + 4)), F(Rd<uint32_t>(c.esp + 8)), F(Rd<uint32_t>(c.esp + 12))};
+    // Perspective first: near, big and cast all need it, so an
+    // orthographic viewport (every cascade shadow pass) pays this one
+    // guest read, not the camera/sphere/radius floats besides, and
+    // falls through to the game's own test below.
     const bool perspective = Rd<uint8_t>(vp + ac::kPerspective) != 0;
-    const float radius = F(Rd<uint32_t>(c.esp + 0x10));
-    if (Trace().on && perspective) {
-      static std::atomic<int64_t> said{0};
-      const int64_t now = int64_t(std::time(nullptr));
-      if (now - said.load() >= 2) {
-        said = now;
-        std::fprintf(stderr,
-                     "anticull: viewport %08x rows at 70 (%.1f %.1f %.1f) 130 (%.1f %.1f %.1f) 170 (%.1f %.1f %.1f)\n",
-                     vp, double(F(Rd<uint32_t>(vp + 0x70))), double(F(Rd<uint32_t>(vp + 0x74))),
-                     double(F(Rd<uint32_t>(vp + 0x78))), double(F(Rd<uint32_t>(vp + 0x130))),
-                     double(F(Rd<uint32_t>(vp + 0x134))), double(F(Rd<uint32_t>(vp + 0x138))),
-                     double(F(Rd<uint32_t>(vp + 0x170))), double(F(Rd<uint32_t>(vp + 0x174))),
-                     double(F(Rd<uint32_t>(vp + 0x178))));
-      }
-    }
-    const bool near = ac::KeptNear(cam, perspective, p);
-    // The static rule on every test, not only an entity's verdict: a
-    // building's drawable culls its own pieces outside the view through
-    // this test too (found 2026-11-11: the verdict said drawn, the pieces
-    // behind the camera were not; GTAIV_RT_ANTICULL_ALL=0: verdicts only).
-    static const bool all = [] {
-      const char* e = std::getenv("GTAIV_RT_ANTICULL_ALL");
-      return !(e && *e == '0');
-    }();
-    const bool big = !near && (t_entity_verdict || all) && perspective &&
-                     ac::KeptStatic(cam, p, radius, t_entity_verdict ? t_entity_height : 0.0f);
-    // What casts a shadow into the view (rt_anticull.h KeptShadow;
-    // GTAIV_RT_ANTICULL_SHADOWS=0: not).
-    static const bool shadows = [] {
-      const char* e = std::getenv("GTAIV_RT_ANTICULL_SHADOWS");
-      return !(e && *e == '0');
-    }();
-    bool cast = false;
-    if (!near && !big && shadows && (t_entity_verdict || all) && perspective) {
-      float toward[3];
-      if (SunToward(toward)) {
-        float planes[24];
-        for (int k = 0; k < 24; k++) planes[k] = F(Rd<uint32_t>(vp + ac::kPlanes + 4 * uint32_t(k)));
-        const float down[3] = {-toward[0], -toward[1], -toward[2]};
-        cast = ac::KeptShadow(planes, p, radius, down);
-      }
-    }
-    if (Trace().on) {
-      (near ? Trace().near : Trace().statics) += near || big ? 1 : 0;
-      if (t_entity_verdict && Holds(p, radius)) {
-        t_holds = true;
-        Trace().tested++;
-        if (near || big) {
-          Trace().kept++;
-        } else {
-          const float d = std::sqrt((p[0] - cam[0]) * (p[0] - cam[0]) + (p[1] - cam[1]) * (p[1] - cam[1]) +
-                                    (p[2] - cam[2]) * (p[2] - cam[2]));
-          const float m[5] = {p[0], p[1], p[2], radius, d};
-          for (int k = 0; k < 5; k++) Trace().miss[k] = m[k];
+    if (perspective) {
+      const float cam[3] = {F(Rd<uint32_t>(vp + ac::kCameraPos)), F(Rd<uint32_t>(vp + ac::kCameraPos + 4)),
+                            F(Rd<uint32_t>(vp + ac::kCameraPos + 8))};
+      const float p[3] = {F(Rd<uint32_t>(c.esp + 4)), F(Rd<uint32_t>(c.esp + 8)), F(Rd<uint32_t>(c.esp + 12))};
+      const float radius = F(Rd<uint32_t>(c.esp + 0x10));
+      if (Trace().on && perspective) {
+        static std::atomic<int64_t> said{0};
+        const int64_t now = int64_t(std::time(nullptr));
+        if (now - said.load() >= 2) {
+          said = now;
+          std::fprintf(stderr,
+                       "anticull: viewport %08x rows at 70 (%.1f %.1f %.1f) 130 (%.1f %.1f %.1f) 170 (%.1f %.1f %.1f)\n",
+                       vp, double(F(Rd<uint32_t>(vp + 0x70))), double(F(Rd<uint32_t>(vp + 0x74))),
+                       double(F(Rd<uint32_t>(vp + 0x78))), double(F(Rd<uint32_t>(vp + 0x130))),
+                       double(F(Rd<uint32_t>(vp + 0x134))), double(F(Rd<uint32_t>(vp + 0x138))),
+                       double(F(Rd<uint32_t>(vp + 0x170))), double(F(Rd<uint32_t>(vp + 0x174))),
+                       double(F(Rd<uint32_t>(vp + 0x178))));
         }
       }
-    }
-    if (near || big || cast) {
-      const uint32_t out = Rd<uint32_t>(c.esp + 0x14);
-      if (out) {
-        const float plane[4] = {F(Rd<uint32_t>(vp + ac::kPlanes)), F(Rd<uint32_t>(vp + ac::kPlanes + 4)),
-                                F(Rd<uint32_t>(vp + ac::kPlanes + 8)), F(Rd<uint32_t>(vp + ac::kPlanes + 12))};
-        const float v = ac::PlaneZero(plane, p, F(Rd<uint32_t>(c.esp + 0x10)));
-        uint32_t u;
-        std::memcpy(&u, &v, 4);
-        Wr<uint32_t>(out, u);
+      const bool near = ac::KeptNear(cam, perspective, p);
+      // The static rule on every test, not only an entity's verdict: a
+      // building's drawable culls its own pieces outside the view through
+      // this test too (found 2026-11-11: the verdict said drawn, the pieces
+      // behind the camera were not; GTAIV_RT_ANTICULL_ALL=0: verdicts only).
+      static const bool all = [] {
+        const char* e = std::getenv("GTAIV_RT_ANTICULL_ALL");
+        return !(e && *e == '0');
+      }();
+      const bool big = !near && (t_entity_verdict || all) && perspective &&
+                       ac::KeptStatic(cam, p, radius, t_entity_verdict ? t_entity_height : 0.0f);
+      // What casts a shadow into the view (rt_anticull.h KeptShadow;
+      // GTAIV_RT_ANTICULL_SHADOWS=0: not).
+      static const bool shadows = [] {
+        const char* e = std::getenv("GTAIV_RT_ANTICULL_SHADOWS");
+        return !(e && *e == '0');
+      }();
+      bool cast = false;
+      if (!near && !big && shadows && (t_entity_verdict || all) && perspective) {
+        float toward[3];
+        if (SunToward(toward)) {
+          float planes[24];
+          for (int k = 0; k < 24; k++) planes[k] = F(Rd<uint32_t>(vp + ac::kPlanes + 4 * uint32_t(k)));
+          const float down[3] = {-toward[0], -toward[1], -toward[2]};
+          cast = ac::KeptShadow(planes, p, radius, down);
+        }
       }
-      c.eax = ac::KeptAnswer(out != 0);
-      c.esp += 24;  // (ret 0x14)
-      return;
+      if (Trace().on) {
+        (near ? Trace().near : Trace().statics) += near || big ? 1 : 0;
+        if (t_entity_verdict && Holds(p, radius)) {
+          t_holds = true;
+          Trace().tested++;
+          if (near || big) {
+            Trace().kept++;
+          } else {
+            const float d = std::sqrt((p[0] - cam[0]) * (p[0] - cam[0]) + (p[1] - cam[1]) * (p[1] - cam[1]) +
+                                      (p[2] - cam[2]) * (p[2] - cam[2]));
+            const float m[5] = {p[0], p[1], p[2], radius, d};
+            for (int k = 0; k < 5; k++) Trace().miss[k] = m[k];
+          }
+        }
+      }
+      if (near || big || cast) {
+        const uint32_t out = Rd<uint32_t>(c.esp + 0x14);
+        if (out) {
+          const float plane[4] = {F(Rd<uint32_t>(vp + ac::kPlanes)), F(Rd<uint32_t>(vp + ac::kPlanes + 4)),
+                                  F(Rd<uint32_t>(vp + ac::kPlanes + 8)), F(Rd<uint32_t>(vp + ac::kPlanes + 12))};
+          const float v = ac::PlaneZero(plane, p, F(Rd<uint32_t>(c.esp + 0x10)));
+          uint32_t u;
+          std::memcpy(&u, &v, 4);
+          Wr<uint32_t>(out, u);
+        }
+        c.eax = ac::KeptAnswer(out != 0);
+        c.esp += 24;  // (ret 0x14)
+        return;
+      }
     }
   }
   static const bool on = native::On() && native::Enabled(0x004151B0);
