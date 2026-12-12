@@ -1006,6 +1006,10 @@ static NSString* DefaultPlayerName() {
 // upscaling with ray tracing on (at native resolution it costs about what
 // the upscaler saves); an explicit '0' keeps it off.
 - (void)rayTracingChanged:(id)sender {
+  // The AA/scale handlers now end here, including during build before the
+  // later popups exist: a nil in the @[...] below throws, so leave it to
+  // the explicit call once build has wired every outlet.
+  if (!self.antialiasing || !self.metalfxScale || !self.sharpening) return;
   const char* dn = std::getenv("GTAIV_RT_DENOISE");
   const bool upscaling = MetalFXUpscaling(self.antialiasing.indexOfSelectedItem, self.metalfxScale.selectedTag,
                                           self.metalfxCustomPercent);
