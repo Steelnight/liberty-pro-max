@@ -38,7 +38,8 @@ int main() {
   ok &= Title("ZiT! Spotted THE WHO - The Seeker", "Spotted THE WHO - The Seeker");
   // No verb at all: indistinguishable from a one-word verb, first word lost.
   ok &= Title("ZiT! THE WHO: The Seeker", "WHO: The Seeker");
-  ok &= Title("ZiT! Spotted : Song", ": Song");
+  // An empty artist is not the "<artist>: <song>" shape either.
+  ok &= Title("ZiT! Spotted : Song", "Spotted : Song");
   ok &= Title("Some other text", "");
   ok &= Title("ZiT!Spotted ABBA: Waterloo", "");
   ok &= Title("ZiT! ", "");

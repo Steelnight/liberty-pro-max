@@ -40,7 +40,8 @@ inline std::string Title(const std::string& zit) {
   const size_t at = rest.find(' ');
   if (at == std::string::npos || at + 1 >= rest.size()) return {};
   const std::string tail = rest.substr(at + 1);
-  return tail.find(": ") != std::string::npos ? tail : rest;
+  const size_t colon = tail.find(": ");
+  return colon != std::string::npos && colon > 0 ? tail : rest;
 }
 
 }  // namespace gtaiv_now_playing

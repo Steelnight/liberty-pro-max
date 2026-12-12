@@ -181,9 +181,9 @@ void Draw(Ctx& c, uint32_t base, const std::string& text, uint8_t alpha) {
   Native(c, base, DISPLAY_TEXT_WITH_LITERAL_STRING, {Float(kX), Float(kY), base + kLabel, base + kText});
   // Nothing is put back after displaying: DISPLAY_TEXT_WITH_LITERAL_STRING
   // advances the text slot, so a SET_TEXT_* here would write the next
-  // slot - the first script text of the frame, whose defaults the lifted
-  // 008B07C0 above has just restored this frame. The sets above named our
-  // slot only.
+  // slot - the first script text of the frame. The sets above named our
+  // slot only (008B07C0 above restores the slots' defaults when the
+  // previous frame queued a text).
 }
 
 }  // namespace
