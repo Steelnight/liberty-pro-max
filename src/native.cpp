@@ -557,6 +557,27 @@ bool SunToward(float toward[3]) {
   toward[2] = cached[2];
   return known;
 }
+// The view's frustum planes (KeptShadow's 24 floats), fetched once per
+// view per frame: they change once a frame, and every shadow candidate
+// of that view/frame would otherwise re-read them from guest memory.
+// Stamped with the same frame counter SunToward uses, keyed by viewport.
+struct PlaneCache {
+  uint32_t vp = 0, frame = 0;
+  float planes[24] = {};
+  bool valid = false;
+};
+const float* PlanesFor(uint32_t vp) {
+  thread_local PlaneCache cache;
+  const uint32_t now = native::Rd<uint32_t>(0x010FCC30);
+  if (!cache.valid || cache.vp != vp || cache.frame != now) {
+    cache.valid = true;
+    cache.vp = vp;
+    cache.frame = now;
+    for (int k = 0; k < 24; k++)
+      cache.planes[k] = native::F(native::Rd<uint32_t>(vp + gtaiv_anticull::kPlanes + 4 * uint32_t(k)));
+  }
+  return cache.planes;
+}
 }  // namespace
 
 // The main view's map sections marked (0095D1B0's two calls), then the
@@ -660,10 +681,8 @@ void f_004151B0(Ctx& c) {
       if (!near && !big && shadows && (t_entity_verdict || all) && perspective) {
         float toward[3];
         if (SunToward(toward)) {
-          float planes[24];
-          for (int k = 0; k < 24; k++) planes[k] = F(Rd<uint32_t>(vp + ac::kPlanes + 4 * uint32_t(k)));
           const float down[3] = {-toward[0], -toward[1], -toward[2]};
-          cast = ac::KeptShadow(planes, p, radius, down);
+          cast = ac::KeptShadow(PlanesFor(vp), p, radius, down);
         }
       }
       if (Trace().on) {
