@@ -89,7 +89,9 @@ extern "C" void GtaivSyncSaves(const char* when);  // save_sync_mac.mm
 // Runs the game: this executable again, with the options in its
 // environment. Returns only if that failed.
 void Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
-  ApplyOptions(d);
+  // The mode in force, not merely the stored one: on a machine without
+  // frame generation a stored on must not reach the game.
+  ApplyOptions(d, recomp::gfx::FrameGenSupportedHere() ? [d integerForKey:kFrameGenKey] : 0);
   ApplyLauncherLanguage(d);
   ApplyBloomOwner(d);
   // The newest saves from the player's iPad and Apple TV first.
@@ -575,10 +577,16 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     self.metalfxScale = [self popup:titles selected:0];
     for (NSUInteger i = 0; i < std::size(kMetalFXScales); i++)
       [self.metalfxScale itemAtIndex:NSInteger(i)].tag = kMetalFXScales[i].code;
-    [self.metalfxScale.menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem* separator = NSMenuItem.separatorItem;
+    separator.tag = -1;  // not Native's 0: stored codes must not depend on item order
+    [self.metalfxScale.menu addItem:separator];
     [self.metalfxScale addItemWithTitle:@"Custom…"];
     self.metalfxScale.lastItem.tag = kMetalFXCustomScale;
-    if (![self.metalfxScale selectItemWithTag:[d integerForKey:kMetalFXScaleKey]]) [self.metalfxScale selectItemAtIndex:0];
+    // A stored code outside 0...kMetalFXCustomScale (e.g. -1, the
+    // separator's tag) must not be selected: fall back to the first item.
+    const NSInteger storedScale = [d integerForKey:kMetalFXScaleKey];
+    if (storedScale < 0 || storedScale > kMetalFXCustomScale || ![self.metalfxScale selectItemWithTag:storedScale])
+      [self.metalfxScale selectItemAtIndex:0];
     self.metalfxScale.target = self;
     self.metalfxScale.action = @selector(metalfxScaleChanged:);
     const NSInteger percent = std::clamp([d integerForKey:kMetalFXCustomScaleKey], kMetalFXCustomPercent[0],
@@ -904,7 +912,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 }
 
 // This Mac's IPv4 addresses for the Network tab: the LAN's first, then a
-// VPN's (Tailscale's 100.64.0.0/10, ZeroTier and the like).
+// VPN tunnel's (utun, ZeroTier and the like, by interface name: a
+// 100.64.0.0/10 address on en* is this network's CGNAT address, not a VPN).
 static NSString* OwnAddresses() {
   NSMutableArray<NSString*>* lan = [NSMutableArray new];
   NSMutableArray<NSString*>* vpn = [NSMutableArray new];
@@ -917,14 +926,14 @@ static NSString* OwnAddresses() {
       char s[INET_ADDRSTRLEN];
       if (!inet_ntop(AF_INET, &a, s, sizeof s)) continue;
       NSString* addr = @(s);
-      const bool cgnat = (ntohl(a.s_addr) & 0xFFC00000u) == 0x64400000u;
-      if (cgnat || strncmp(i->ifa_name, "en", 2)) {
-        if (cgnat || !strncmp(i->ifa_name, "utun", 4) || !strncmp(i->ifa_name, "zt", 2) ||
-            !strncmp(i->ifa_name, "feth", 4))
-          if (![vpn containsObject:addr]) [vpn addObject:addr];
-      } else if (![lan containsObject:addr]) {
-        [lan addObject:addr];
-      }
+      const bool tunnel = !strncmp(i->ifa_name, "utun", 4) || !strncmp(i->ifa_name, "zt", 2) ||
+                          !strncmp(i->ifa_name, "feth", 4) || !strncmp(i->ifa_name, "ipsec", 5) ||
+                          !strncmp(i->ifa_name, "ppp", 3);
+      // Only en* (and bridge100, Internet Sharing's) is this network's LAN;
+      // vmnet/awdl addresses are neither.
+      NSMutableArray<NSString*>* into =
+          tunnel ? vpn : (!strncmp(i->ifa_name, "en", 2) || !strncmp(i->ifa_name, "bridge100", 9) ? lan : nil);
+      if (into && ![into containsObject:addr]) [into addObject:addr];
     }
     freeifaddrs(list);
   }
@@ -992,7 +1001,7 @@ static NSString* DefaultPlayerName() {
 - (void)rayTracingChanged:(id)sender {
   const BOOL replaced = self.denoiser && self.rayTracing.indexOfSelectedItem > 0;
   for (NSPopUpButton* p in @[ self.antialiasing, self.metalfxScale, self.sharpening ]) p.enabled = !replaced;
-  self.metalfxCustom.enabled = self.metalfxCustomField.enabled = !replaced;
+  self.metalfxCustom.enabled = self.metalfxCustomField.enabled = self.metalfxCustomUnit.enabled = !replaced;
   [self.generalGrid cellForView:self.denoiseNote].row.hidden = !replaced;
 }
 // The line under the buttons: `text`, or none (nil). The window grows or
@@ -1041,10 +1050,10 @@ static NSString* DefaultPlayerName() {
   Store(d, kOverNotchKey, @(self.overNotch.state == NSControlStateValueOn));
   Store(d, kVsyncKey, @(self.vsync.indexOfSelectedItem));
   Store(d, kFrameLimitKey, @(self.frameLimit.indexOfSelectedItem));
-  if (self.frameGen.enabled) {
-    Store(d, kFrameGenKey, @(self.frameGen.indexOfSelectedItem));
-    Store(d, kFrameGenLowLatencyKey, @(self.frameGenLowLatency.state == NSControlStateValueOn));
-  }
+  // Always stored: where frame generation is unsupported the popup shows
+  // Off, so playing there turns a stored on back off instead of keeping it.
+  Store(d, kFrameGenKey, @(self.frameGen.indexOfSelectedItem));
+  Store(d, kFrameGenLowLatencyKey, @(self.frameGenLowLatency.state == NSControlStateValueOn));
   [d setObject:LauncherLanguageCode(self.language.indexOfSelectedItem) forKey:kGameLanguageKey];
   Store(d, kAntiAliasingKey, @(self.antialiasing.indexOfSelectedItem));
   Store(d, kMetalFXScaleKey, @(self.metalfxScale.selectedTag));

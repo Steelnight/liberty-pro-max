@@ -641,14 +641,14 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     RegisterDefaults(d);
 #if TARGET_OS_TV
     // Apple TV: no settings screen yet; its own defaults (1920x1080, SMAA,
-    // the episodes on: TvDefaults).
+    // the episodes on: TvDefaults). Frame generation is not offered here.
     [d registerDefaults:TvDefaults()];
-    ApplyOptions(d);
+    ApplyOptions(d, 0);
     setenv("GTAIV_VSYNC", "1", 1);
     *launcher_args = {"-width", "1920", "-height", "1080"};
 #else
-    // The defaults here: the second resolution (the iPad's 1792x1344, two
-    // thirds of an iPhone's screen) at 60, SMAA (TAA costs the GPU
+    // The defaults here: the second resolution (two thirds of the
+    // device's screen, at its native aspect) at 60, SMAA (TAA costs the GPU
     // time a 60 fps frame lacks here), the rest as on the Mac.
     [d registerDefaults:@{kIosResolutionKey : @1, kIosFrameLimitKey : @0}];
     if (![d objectForKey:@"IosDefaultsV1"]) {
@@ -662,6 +662,28 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     if (![d objectForKey:@"IosDefaultsV2"]) {
       [d setBool:YES forKey:@"FixDrawDistance"];
       [d setBool:YES forKey:@"IosDefaultsV2"];
+    }
+    // #147 changed what a stored IosResolution index means on iPad (the
+    // fixed 4:3 table became the device's native aspect at the same
+    // scales): index 2 on a 12.9" iPad went from 2048x1536 to
+    // 2276x1706, 23% more pixels, unasked. One time, move the stored
+    // index to the largest new tier not exceeding its old pixel count.
+    // On iPhone the tiers were already device-scaled before #147, so
+    // its stored indices keep their meaning and are left alone.
+    if (![d objectForKey:@"IosDefaultsV3"]) {
+      if (!IsPhone()) {
+        // The pre-#147 iPad table (2ee4ef5^:src/launcher_ios.mm).
+        const long long old_pixels[] = {1536LL * 1152, 1792LL * 1344, 2048LL * 1536, 2732LL * 2048};
+        const NSInteger old = std::clamp<NSInteger>([d integerForKey:kIosResolutionKey], 0, 3);
+        const auto& resolutions = Resolutions();
+        NSInteger mapped = 0;
+        for (size_t i = 0; i < resolutions.size(); ++i) {
+          const Resolution& r = resolutions[i];
+          if (long long(r.w) * r.h <= old_pixels[old]) mapped = NSInteger(i);
+        }
+        [d setInteger:mapped forKey:kIosResolutionKey];
+      }
+      [d setBool:YES forKey:@"IosDefaultsV3"];
     }
     ApplyLauncherHud(d);
 
@@ -692,7 +714,7 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     window.hidden = YES;
     window.rootViewController = nil;
 
-    ApplyOptions(d);
+    ApplyOptions(d, 0);  // no frame generation on iOS/tvOS (see tvOS above)
     ApplyLauncherLanguage(d);
     ApplyLauncherHud(d);
     // The Mac's vsync choice does not apply: here the flag only makes a

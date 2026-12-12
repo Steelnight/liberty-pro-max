@@ -47,6 +47,16 @@ int main() {
     [d setInteger:3 forKey:kTvFrameLimitKey];
     ApplyMobileOptions(d,true,60);
     check(getenv("GTAIV_FPS_LIMIT") == nullptr,"Off clears an earlier cap");
+    // Frame generation is never on here, even stored on (it would take
+    // the frame limit with it): mobile passes effective mode 0.
+    [d setInteger:2 forKey:kFrameGenKey];
+    [d setBool:YES forKey:kFrameGenLowLatencyKey];
+    [d setInteger:1 forKey:kTvFrameLimitKey];
+    setenv("RECOMP_FRAMES_IN_FLIGHT","2",1);
+    ApplyMobileOptions(d,true,60);
+    check(std::strcmp(getenv("RECOMP_FRAMEGEN"),"off") == 0,"stored framegen stays off on mobile");
+    check(getenv("RECOMP_FRAMES_IN_FLIGHT") == nullptr,"stored low latency does not reach mobile");
+    check(std::strcmp(getenv("GTAIV_FPS_LIMIT"),"40") == 0,"mobile frame limit still applies");
     check(MobileFrameLimit(0,120) == 60 && MobileFrameLimit(0,60) == 0,"60 follows refresh behavior");
     check(MobileFrameLimit(2,60) == 30 && MobileFrameLimit(3,120) == 0,"30 and Off map correctly");
     // Every visible boolean reaches the runtime in both directions. This

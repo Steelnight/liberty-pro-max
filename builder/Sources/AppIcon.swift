@@ -3,6 +3,7 @@
 // bevelled letters on black, on a rounded plate. Made on this Mac from the
 // player's own files, so nothing of the game ships in the Builder.
 
+import Compression
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -38,24 +39,35 @@ enum AppIcon {
   /// The texture `name` of a .wtd (RSC5 type 8), decoded to RGBA (DXT1, DXT3 or DXT5).
   static func texture(named name: String, in wtd: URL) throws -> Raster {
     let raw = [UInt8](try Data(contentsOf: wtd))
-    guard raw.count > 12, raw[0..<4] == [0x52, 0x53, 0x43, 0x05] else {
+    // 14 bytes at least: the magic and flags read below, then the stream.
+    guard raw.count >= 14, raw[0..<4] == [0x52, 0x53, 0x43, 0x05] else {
       throw Failure("\(wtd.lastPathComponent) is not a GTA IV texture dictionary.")
     }
     let flags = Int(u32(raw, 8))
     let systemSize = (flags & 0x7FF) << (((flags >> 11) & 0xF) + 8)
-    // The stream has a 2-byte zlib header; Apple's .zlib decompressor wants raw deflate.
-    let data = [UInt8](try (Data(raw[14...]) as NSData).decompressed(using: .zlib) as Data)
+    // The stream has a 2-byte zlib header at 12-13; from 14 it is raw
+    // deflate (Compression's .zlib). Decompression is capped: a crafted
+    // stream expanding past the cap throws instead of exhausting memory.
+    let data = try decompress(Array(raw[14...]), limit: 64 * 1024 * 1024, in: wtd.lastPathComponent)
     guard systemSize <= data.count else { throw Failure("\(wtd.lastPathComponent) is damaged.") }
     let system = Array(data[..<systemSize])
-    let graphics = Array(data[systemSize...])
 
-    guard let array = pointer(u32(system, 0x18)) else {
+    // The array pointer and count read next, at 0x18 and 0x1C.
+    guard system.count >= 0x1E else { throw Failure("\(wtd.lastPathComponent) is damaged.") }
+    guard let array = pointer(u32(system, 0x18)), !array.graphics else {
       throw Failure("\(wtd.lastPathComponent) has no textures.")
     }
     for i in 0..<Int(u16(system, 0x1C)) {
-      guard let t = pointer(u32(system, array.offset + 4 * i))?.offset,
-            let namePointer = pointer(u32(system, t + 0x14)) else { continue }
-      let texName = cString(system, at: namePointer.offset)
+      // Every offset into system is checked before it indexes: a damaged
+      // file throws (the caller keeps the default icon), never traps.
+      // Array, entry and name pointers are system (segment 5) ones; a
+      // graphics-segment offset there is not a system offset.
+      guard system.count >= array.offset + 4 * i + 4,
+            let entry = pointer(u32(system, array.offset + 4 * i)), !entry.graphics,
+            system.count >= entry.offset + 0x4C,
+            let namePointer = pointer(u32(system, entry.offset + 0x14)), !namePointer.graphics else { continue }
+      let t = entry.offset
+      guard let texName = cString(system, at: namePointer.offset) else { continue }
       guard texName.split(separator: "/").last.map(String.init) == name else { continue }
       let format = String(decoding: system[(t + 0x20)..<(t + 0x24)], as: UTF8.self)
       guard ["DXT1", "DXT3", "DXT5"].contains(format),
@@ -63,9 +75,14 @@ enum AppIcon {
         throw Failure("\(name) is not a DXT texture.")
       }
       let width = Int(u16(system, t + 0x1C)), height = Int(u16(system, t + 0x1E))
+      // A crafted entry can claim any dimensions: cap the decoded size
+      // (4096x4096 RGBA) instead of allocating whatever it asks for.
+      guard width * height <= 16_777_216 else { throw Failure("\(name) is damaged.") }
       let size = max(1, (width + 3) / 4) * max(1, (height + 3) / 4) * (format == "DXT1" ? 8 : 16)
-      guard body.offset + size <= graphics.count else { throw Failure("\(name) is damaged.") }
-      return decodeDXT(graphics, start: body.offset, width: width, height: height, format: format)
+      // No copy of the graphics part: the body is read out of `data`
+      // at its system-adjusted offset.
+      guard body.offset + size <= data.count - systemSize else { throw Failure("\(name) is damaged.") }
+      return decodeDXT(data, start: systemSize + body.offset, width: width, height: height, format: format)
     }
     throw Failure("\(wtd.lastPathComponent) has no \(name).")
   }
@@ -133,6 +150,9 @@ enum AppIcon {
     let size = 1024
     let gw = Int(Double(size) * 0.68)
     let gh = Int(Double(glyph.height) * Double(gw) / Double(glyph.width))
+    // A tall, narrow glyph would paste at a negative offset (and resize
+    // to an enormous height): damaged content, not a trap.
+    guard gh <= size else { throw Failure("The letters do not fit the icon.") }
     var art = Raster(width: size, height: size, pixels: [UInt8](repeating: 0, count: size * size * 4))
     for i in stride(from: 3, to: art.pixels.count, by: 4) { art.pixels[i] = 255 }
     paste(lanczos(glyph, width: gw, height: gh), into: &art, x: (size - gw) / 2, y: (size - gh) / 2)
@@ -318,6 +338,52 @@ enum AppIcon {
 
   // MARK: - .wtd and DXT
 
+  /// Raw-deflate decompression, streamed in chunks and capped at `limit`
+  /// bytes of output: a stream expanding past it fails (the caller keeps
+  /// the default icon) instead of expanding unbounded in memory.
+  private static func decompress(_ src: [UInt8], limit: Int, in file: String) throws -> [UInt8] {
+    guard !src.isEmpty else { throw Failure("\(file) is damaged.") }
+    let dummy = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+    defer { dummy.deallocate() }
+    var stream = compression_stream(dst_ptr: dummy, dst_size: 0, src_ptr: dummy, src_size: 0, state: nil)
+    guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+        == COMPRESSION_STATUS_OK else {
+      throw Failure("\(file) is damaged.")
+    }
+    var out: [UInt8] = []
+    var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+    var failed = false
+    src.withUnsafeBufferPointer { s in
+      stream.src_ptr = s.baseAddress!
+      stream.src_size = s.count
+      chunk.withUnsafeMutableBufferPointer { c in
+        while !failed {
+          stream.dst_ptr = c.baseAddress!
+          stream.dst_size = c.count
+          let srcBefore = stream.src_size
+          let dstBefore = stream.dst_size
+          let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+          let produced = dstBefore - stream.dst_size
+          if produced > 0 {
+            if out.count + produced > limit {
+              failed = true
+            } else {
+              out.append(contentsOf: UnsafeBufferPointer(start: c.baseAddress, count: produced))
+            }
+          }
+          if status == COMPRESSION_STATUS_END { break }
+          if status != COMPRESSION_STATUS_OK || (produced == 0 && stream.src_size == srcBefore) {
+            failed = true
+          }
+        }
+      }
+    }
+    compression_stream_destroy(&stream)
+    guard !failed else { throw Failure("\(file) is damaged.") }
+    return out
+  }
+
+  // Callers bound-check `o` first (texture() above, decodeDXT's size guard).
   private static func u16(_ b: [UInt8], _ o: Int) -> UInt16 {
     UInt16(b[o]) | UInt16(b[o + 1]) << 8
   }
@@ -335,7 +401,8 @@ enum AppIcon {
     }
   }
 
-  private static func cString(_ b: [UInt8], at o: Int) -> String {
+  private static func cString(_ b: [UInt8], at o: Int) -> String? {
+    guard o >= 0, o < b.count else { return nil }
     let end = b[o...].firstIndex(of: 0) ?? b.count
     return String(decoding: b[o..<end], as: UTF8.self)
   }

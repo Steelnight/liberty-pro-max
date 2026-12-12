@@ -71,10 +71,9 @@ inline const char* RenderScaleFor(NSInteger code) {
 // The player's own resolution (percent, clamped to kMetalFXCustomPercent)
 // as RECOMP_RENDER_SCALE.
 inline std::string CustomRenderScale(NSInteger percent) {
+  // From integers: "%.2f" would follow the locale's decimal separator.
   const NSInteger p = std::clamp(percent, kMetalFXCustomPercent[0], kMetalFXCustomPercent[1]);
-  char s[8];
-  std::snprintf(s, sizeof s, "%.2f", double(p) / 100.0);
-  return s;
+  return p == 100 ? "1.00" : "0." + std::to_string(p);
 }
 // The sharpening after TAA and MetalFX: 0 off, 1 low, 2 medium, 3 high.
 // (The key keeps its name from when it was TAA's only.)
@@ -499,7 +498,10 @@ inline NSInteger RayTracingIndex(NSUserDefaults* d) {
 }
 
 // The options as the game reads them: environment variables of this process.
-void ApplyOptions(NSUserDefaults* d) {
+// frameGenMode is the mode in force this launch: production callers pass
+// it (the Mac: supported ? stored : 0; iOS/tvOS: 0, they offer none); -1
+// reads the stored choice and exists for the tests.
+void ApplyOptions(NSUserDefaults* d, NSInteger frameGenMode = -1) {
   setenv("GTAIV_FULLSCREEN", [d boolForKey:kWindowKey] ? "window" : "desktop", 1);
   setenv("GTAIV_TOUCH", [d boolForKey:kTouchKey] ? "1" : "0", 1);
   setenv("GTAIV_OVER_NOTCH", [d boolForKey:kOverNotchKey] ? "1" : "0", 1);
@@ -508,10 +510,13 @@ void ApplyOptions(NSUserDefaults* d) {
     case 2: setenv("GTAIV_VSYNC", "0", 1); break;
     default: unsetenv("GTAIV_VSYNC"); break;
   }
-  // At most this many frames a second (the runtime's limiter); off, the
-  // variable is left as it is.
+  // At most this many frames a second (the runtime's limiter). Always
+  // written, so that with Off a value from the shell does not reach the
+  // game.
   if (const int limit = kMacFrameLimits[std::clamp<NSInteger>([d integerForKey:kFrameLimitKey], 0, 3)])
     setenv("GTAIV_FPS_LIMIT", std::to_string(limit).c_str(), 1);
+  else
+    unsetenv("GTAIV_FPS_LIMIT");
   // The Metal renderer (its anti-aliasing, upscalers and fixes): without
   // GTAIV_GFX the runtime takes its generic SDL GPU path, much slower.
   setenv("GTAIV_GFX", "metal", 0);
@@ -534,13 +539,23 @@ void ApplyOptions(NSUserDefaults* d) {
   setenv("RECOMP_SHARPNESS", SharpnessFor([d integerForKey:kTaaSharpeningKey]), 1);
   // Always written, so that with Off a value from the shell does not reach
   // the game.
-  setenv("RECOMP_FRAMEGEN", FrameGenFor([d integerForKey:kFrameGenKey]), 1);
-  if ([d integerForKey:kFrameGenKey] != 0) {
+  const NSInteger frameGen = frameGenMode >= 0 ? frameGenMode : [d integerForKey:kFrameGenKey];
+  const bool frameGenOn = frameGen == 1 || frameGen == 2;
+  setenv("RECOMP_FRAMEGEN", FrameGenFor(frameGen), 1);
+  if (frameGenOn) {
     if ([d boolForKey:kFrameGenLowLatencyKey]) setenv("RECOMP_FRAMES_IN_FLIGHT", "2", 1);
+    else unsetenv("RECOMP_FRAMES_IN_FLIGHT");
     // The frame rate, GPU time, display intervals and latency in the log
     // every 5 s (present.cpp), beside frame generation's own report: what
     // a report of how it played needs.
     setenv("GTAIV_FPS_REPORT", "5", 0);
+    // Frame generation sets vertical sync and the frame rate itself
+    // (half the display's refresh): the limiter choices above must not
+    // also reach the game.
+    unsetenv("GTAIV_VSYNC");
+    unsetenv("GTAIV_FPS_LIMIT");
+  } else {
+    unsetenv("RECOMP_FRAMES_IN_FLIGHT");
   }
   if (const char* curve = OutputCurveFor([d integerForKey:kConsoleGammaKey]))
     setenv("RECOMP_OUTPUT_CURVE", curve, 1);
@@ -575,7 +590,20 @@ void ApplyOptions(NSUserDefaults* d) {
   for (NSArray* pair in @[ @[ kNetNameKey, @"GTAIV_NET_NAME" ], @[ kNetHostsKey, @"GTAIV_NET_HOSTS" ] ]) {
     NSString* v = [[d stringForKey:pair[0]] ?: @""
         stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (v.length) setenv([pair[1] UTF8String], v.UTF8String, 1);
+    // The name the game shows is 15 letters at most (xlive's PlayerName,
+    // as DefaultPlayerName); enforce it here too, not only for the default.
+    // A cut inside a surrogate pair would leave a string with no UTF-8
+    // form (UTF8String nil, and setenv with nil crashes): drop the half.
+    if ([pair[0] isEqualToString:kNetNameKey] && v.length > 15) {
+      v = [v substringToIndex:15];
+      const unichar last = [v characterAtIndex:v.length - 1];
+      if (last >= 0xD800 && last <= 0xDBFF) v = [v substringToIndex:v.length - 1];
+    }
+    // Empty unsets, so a value from the shell does not reach the game.
+    // A string with no UTF-8 form (a lone surrogate from a crafted
+    // defaults plist) unsets too: setenv with a null value crashes.
+    if (const char* u = v.UTF8String; v.length && u) setenv([pair[1] UTF8String], u, 1);
+    else unsetenv([pair[1] UTF8String]);
   }
   setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);
   setenv("GTAIV_EXECUTIONS", [d boolForKey:kExecutionsKey] ? "1" : "0", 1);

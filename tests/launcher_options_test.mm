@@ -231,6 +231,33 @@ void TestColourFilter() {
   [d removePersistentDomainForName:@"launcher_options_test.colour"];
 }
 
+// The Mac frame limit: each choice sets GTAIV_FPS_LIMIT, and Off unsets
+// it (a value from the shell must not reach the game).
+void TestFrameLimit() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.framelimit"];
+  [d removePersistentDomainForName:@"launcher_options_test.framelimit"];
+  RegisterDefaults(d);
+  EXPECT([kFrameLimitKey isEqualToString:@"FrameLimit"]);
+  EXPECT([d integerForKey:kFrameLimitKey] == 0);
+  const char* want[] = {nullptr, "30", "60", "120"};
+  for (NSInteger mode = 0; mode < 4; mode++) {
+    [d setInteger:mode forKey:kFrameLimitKey];
+    setenv("GTAIV_FPS_LIMIT", "stale", 1);
+    ApplyOptions(d);
+    const char* got = std::getenv("GTAIV_FPS_LIMIT");
+    EXPECT(want[mode] ? got && std::strcmp(got, want[mode]) == 0 : got == nullptr);
+  }
+  [d setInteger:9 forKey:kFrameLimitKey];
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_FPS_LIMIT") && std::strcmp(std::getenv("GTAIV_FPS_LIMIT"), "120") == 0);
+  [d setInteger:-1 forKey:kFrameLimitKey];
+  setenv("GTAIV_FPS_LIMIT", "stale", 1);
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_FPS_LIMIT") == nullptr);
+  unsetenv("GTAIV_FPS_LIMIT");
+  [d removePersistentDomainForName:@"launcher_options_test.framelimit"];
+}
+
 // Frame generation: off by default and written always (a value from the
 // shell does not reach the game with it off); lower latency sets 2 frames
 // in flight, only with frame generation on (otherwise the runtime's own).
@@ -258,8 +285,68 @@ void TestFrameGen() {
       EXPECT(mode ? std::getenv("GTAIV_FPS_REPORT") != nullptr : std::getenv("GTAIV_FPS_REPORT") == nullptr);
     }
   EXPECT(std::strcmp(FrameGenFor(9), "off") == 0);
+  // The mode in force, not the stored one: stored on with low latency on
+  // an unsupported machine (the Mac passes effective mode 0) exports
+  // nothing frame-generated, and stale values do not survive.
+  [d setInteger:2 forKey:kFrameGenKey];
+  [d setBool:YES forKey:kFrameGenLowLatencyKey];
+  setenv("RECOMP_FRAMES_IN_FLIGHT", "2", 1);
+  unsetenv("GTAIV_FPS_REPORT");
+  ApplyOptions(d, 0);
+  EXPECT(std::strcmp(std::getenv("RECOMP_FRAMEGEN"), "off") == 0);
+  EXPECT(std::getenv("RECOMP_FRAMES_IN_FLIGHT") == nullptr);
+  EXPECT(std::getenv("GTAIV_FPS_REPORT") == nullptr);
+  // Effective on: the vsync and frame-limit choices written earlier in
+  // ApplyOptions are removed again (frame generation sets both itself).
+  [d setInteger:1 forKey:kVsyncKey];       // on
+  [d setInteger:2 forKey:kFrameLimitKey];  // 60 fps
+  ApplyOptions(d, 2);
+  EXPECT(std::strcmp(std::getenv("RECOMP_FRAMEGEN"), "metalfx-full") == 0);
+  EXPECT(std::getenv("GTAIV_VSYNC") == nullptr);
+  EXPECT(std::getenv("GTAIV_FPS_LIMIT") == nullptr);
   unsetenv("RECOMP_FRAMEGEN");
+  unsetenv("RECOMP_FRAMES_IN_FLIGHT");
+  unsetenv("GTAIV_FPS_REPORT");
   [d removePersistentDomainForName:@"launcher_options_test.framegen"];
+}
+
+// Network play: an empty name or host list unsets the variable (a value
+// from the shell must not reach the game), the name is capped at the 15
+// letters the game shows, and the hosts pass through whole.
+void TestNetworkPlay() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.network"];
+  [d removePersistentDomainForName:@"launcher_options_test.network"];
+  RegisterDefaults(d);
+  EXPECT([kNetNameKey isEqualToString:@"NetworkName"]);
+  EXPECT([kNetHostsKey isEqualToString:@"NetworkHosts"]);
+  setenv("GTAIV_NET_NAME", "stale", 1);
+  setenv("GTAIV_NET_HOSTS", "stale", 1);
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_NET_NAME") == nullptr);
+  EXPECT(std::getenv("GTAIV_NET_HOSTS") == nullptr);
+  [d setObject:@"12345678901234567890" forKey:kNetNameKey];
+  [d setObject:@"100.101.102.103, 100.101.102.104" forKey:kNetHostsKey];
+  ApplyOptions(d);
+  EXPECT(std::strcmp(std::getenv("GTAIV_NET_NAME"), "123456789012345") == 0);
+  EXPECT(std::strcmp(std::getenv("GTAIV_NET_HOSTS"), "100.101.102.103, 100.101.102.104") == 0);
+  [d setObject:@"  ABBA  " forKey:kNetNameKey];
+  ApplyOptions(d);
+  EXPECT(std::strcmp(std::getenv("GTAIV_NET_NAME"), "ABBA") == 0);
+  // A cut inside an emoji's surrogate pair must not reach setenv (its
+  // UTF-8 form does not exist): the half pair is dropped with the rest.
+  [d setObject:[NSString stringWithUTF8String:"12345678901234\xF0\x9F\x98\x80x"] forKey:kNetNameKey];
+  ApplyOptions(d);
+  EXPECT(std::strcmp(std::getenv("GTAIV_NET_NAME"), "12345678901234") == 0);
+  // A lone surrogate anywhere (here inside the kept length) has no UTF-8
+  // form: the variable is unset rather than crashing setenv.
+  const unichar lone[] = {'A', 0xD800, 'B'};
+  [d setObject:[NSString stringWithCharacters:lone length:3] forKey:kNetNameKey];
+  setenv("GTAIV_NET_NAME", "stale", 1);
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_NET_NAME") == nullptr);
+  unsetenv("GTAIV_NET_NAME");
+  unsetenv("GTAIV_NET_HOSTS");
+  [d removePersistentDomainForName:@"launcher_options_test.network"];
 }
 
 bool Has(NSArray* a, NSString* k) { return [a containsObject:k]; }
@@ -441,7 +528,9 @@ int main() {
     TestMetalFXScales();
     TestBloomOwnership();
     TestColourFilter();
+    TestFrameLimit();
     TestFrameGen();
+    TestNetworkPlay();
     TestEpisodesNote();
     TestTvDefaults();
     TestLauncherLanguage();

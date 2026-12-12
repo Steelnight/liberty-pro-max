@@ -10,7 +10,7 @@
 // .gxt is "ZiT! Spotted ARTIST: Song"; GET_STRING_FROM_HASH_KEY (00B53A70)
 // gives a label's text from its key, the label's hash. Here the same commands
 // are asked a few times a second from the main loop; the text, without
-// ZiT's "ZiT! Spotted ", is drawn with DISPLAY_TEXT_WITH_LITERAL_STRING
+// ZiT's prefix, is drawn with DISPLAY_TEXT_WITH_LITERAL_STRING
 // each frame while it shows, as a script draws its own: right after the
 // game empties the scripts' texts for the frame (008B07C0, called from the
 // game's process, 00494DE0, before the scripts run), so that the frame's
@@ -26,6 +26,7 @@
 #include <string>
 
 #include "hook_util.h"
+#include "now_playing_text.h"
 #include "option.h"
 #include "runtime/lifted.h"
 #include "runtime/log.h"
@@ -40,6 +41,8 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 using natives::kOut;
+using gtaiv_now_playing::LabelKey;
+using gtaiv_now_playing::Title;
 
 enum Command : uint32_t {
   GET_PLAYER_ID = 0x62E319C6,
@@ -119,20 +122,6 @@ bool LogOn() {
   return on;
 }
 
-// A text label's key: the one-at-a-time hash of the label in lower case.
-uint32_t LabelKey(const std::string& label) {
-  uint32_t h = 0;
-  for (char ch : label) {
-    h += uint8_t(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
-    h += h << 10;
-    h ^= h >> 6;
-  }
-  h += h << 3;
-  h ^= h >> 11;
-  h += h << 15;
-  return h;
-}
-
 // A guest string, at most `max` bytes.
 std::string GuestString(uint32_t at, uint32_t max) {
   std::string s;
@@ -149,17 +138,6 @@ void PutString(uint32_t at, const std::string& s, uint32_t max) {
   const uint32_t n = uint32_t(s.size() < max - 1 ? s.size() : max - 1);
   for (uint32_t i = 0; i < n; i++) Wr8(at + i, uint8_t(s[i]));
   Wr8(at + n, 0);
-}
-
-// "ZiT! Spotted THE WHO: The Seeker" (or a translation's "ZiT! Localizou
-// ...") -> "THE WHO: The Seeker": ZiT's two first words left out. Empty
-// for a text that is not ZiT's (a key the language does not have).
-std::string Title(const std::string& zit) {
-  if (zit.rfind("ZiT", 0) != 0) return {};
-  size_t at = zit.find(' ');
-  if (at != std::string::npos) at = zit.find(' ', at + 1);
-  if (at == std::string::npos || at + 1 >= zit.size()) return {};
-  return zit.substr(at + 1);
 }
 
 struct Shown {
@@ -201,10 +179,11 @@ void Draw(Ctx& c, uint32_t base, const std::string& text, uint8_t alpha) {
   Native(c, base, SET_TEXT_EDGE, {1, 0, 0, 0, alpha});
   Native(c, base, SET_TEXT_CENTRE, {1});
   Native(c, base, DISPLAY_TEXT_WITH_LITERAL_STRING, {Float(kX), Float(kY), base + kLabel, base + kText});
-  // Left as a script expects it: not centred, no shadow or edge.
-  Native(c, base, SET_TEXT_CENTRE, {0});
-  Native(c, base, SET_TEXT_DROPSHADOW, {0, 0, 0, 0, 0});
-  Native(c, base, SET_TEXT_EDGE, {0, 0, 0, 0, 0});
+  // Nothing is put back after displaying: DISPLAY_TEXT_WITH_LITERAL_STRING
+  // advances the text slot, so a SET_TEXT_* here would write the next
+  // slot - the first script text of the frame. The sets above named our
+  // slot only (008B07C0 above restores the slots' defaults when the
+  // previous frame queued a text).
 }
 
 }  // namespace
@@ -246,6 +225,9 @@ void GtaivNowPlayingFrame(Ctx& c) {
         const std::string title = Title(zit);
         if (LogOn()) WarnF("gtaiv: now playing: track %08X \"%s\"\n", r.track, zit.c_str());
         if (!title.empty()) shown = {title, now};
+        else shown.text.clear();  // a track with no ZiT text: show nothing
+      } else {
+        shown.text.clear();  // no track (a DJ segment): stop showing the last song
       }
     }
   }

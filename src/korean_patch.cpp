@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "hook_util.h"
+#include "korean_patch_guard.h"
 #include "option.h"
 #include "runtime/hle/kernel32_state.h"
 #include "runtime/lifted.h"
@@ -33,6 +34,7 @@
 namespace recomp::gen {
 
 bool ChineseText();
+bool RussianText();
 
 void f_00873B40_lifted(Ctx& c);
 void f_00873B70_lifted(Ctx& c);
@@ -75,8 +77,12 @@ constexpr int kGlyphMapSize = 0x961;
 
 struct Atlas {
   std::string name;
+  // Written by LoadKoreanAtlases, read by the glyph hooks on the game's
+  // threads, always through AtlasTex/SetAtlasTex under runtime_mu. The
+  // atlases themselves are immutable once GetState's one-time init ran.
   uint32_t tex = 0;
   bool compact = false;
+  bool has_glyphs = false;
   bool has_prop = false;
   int cols = 0;
   float cell = 0.0f;
@@ -111,8 +117,23 @@ struct State {
   gaddr scratch_font_slot = 0;
   std::vector<gaddr> atlas_name_va;
 
-  std::mutex runtime_mu;
+  // Guards the atlases' tex values and the scratch-slot setup in
+  // LoadKoreanAtlases; never held across a call into the game.
+  mutable std::mutex runtime_mu;
+  // Serializes LoadKoreanAtlases itself (its one shared guest scratch
+  // slot): held across its guest calls, taken by nothing else.
+  std::mutex load_mu;
 };
+
+inline uint32_t AtlasTex(const State& st, size_t i) {
+  std::lock_guard<std::mutex> l(st.runtime_mu);
+  return st.atlases[i].tex;
+}
+
+inline void SetAtlasTex(State& st, size_t i, uint32_t tex) {
+  std::lock_guard<std::mutex> l(st.runtime_mu);
+  st.atlases[i].tex = tex;
+}
 
 struct DrawCtx {
   bool active = false;
@@ -241,14 +262,19 @@ inline void ParseIni(State& st, const std::string& host_path) {
           char* next = nullptr;
           unsigned long gid = std::strtoul(p, &next, 16);
           if (next == p) break;
-          if (gid < static_cast<unsigned long>(kGlyphMapSize)) a.glyph_map[gid] = cell;
+          if (gid < static_cast<unsigned long>(kGlyphMapSize)) {
+            a.glyph_map[gid] = cell;
+            a.has_glyphs = true;  // only a glyph actually stored
+          }
           ++cell;
           p = next;
         }
-        if (a.cols > 0 && a.cell > 0.0f && a.cell_v > 0.0f) a.compact = true;
       }
     }
   }
+  // Compact is judged once, with every key read: in any other order a
+  // later cols/cell could undo (or never make) the reading.
+  for (Atlas& a : st.atlases) a.compact = a.has_glyphs && gtaiv_korean_patch::CompactReady(a.cols, a.cell, a.cell_v);
 }
 
 inline void LoadWebTable(State& st, const std::string& ini_rel_dir) {
@@ -262,30 +288,43 @@ inline void LoadWebTable(State& st, const std::string& ini_rel_dir) {
   std::ifstream in(web_host, std::ios::binary | std::ios::ate);
   if (!in) return;
   const size_t sz = static_cast<size_t>(in.tellg());
-  in.seekg(0);
   if (sz < 8) return;
-  std::vector<uint8_t> buf(sz);
-  if (!in.read(reinterpret_cast<char*>(buf.data()), sz)) return;
-  if (std::memcmp(buf.data(), "KPW1", 4) != 0) return;
-
+  // The 8-byte header first: magic, size cap and the entries table are
+  // validated before the file is read whole, so a huge crafted file
+  // never reaches the allocation below (inside call_once, a bad_alloc
+  // there would terminate the game).
+  in.seekg(0);
+  uint8_t header[8];
+  if (!in.read(reinterpret_cast<char*>(header), sizeof(header))) return;
   uint32_t count = 0;
-  std::memcpy(&count, buf.data() + 4, 4);
+  std::memcpy(&count, header + 4, 4);
+  if (!gtaiv_korean_patch::WebTableHeaderOk(std::memcmp(header, "KPW1", 4) == 0, sz, count)) return;
+
   const size_t table_bytes = size_t(count) * 16u;
-  if (8u + table_bytes > sz) return;
+  std::vector<uint8_t> buf(sz);
+  in.seekg(0);
+  if (!in.read(reinterpret_cast<char*>(buf.data()), sz)) return;
 
   const size_t pool_off = 8u + table_bytes;
+  // WebTableHeaderOk bounds sz (and so this difference) far below 2^32.
   const uint32_t pool_len = static_cast<uint32_t>(sz - pool_off);
-  const gaddr guest_pool = KpGuestCopy(buf.data() + pool_off, pool_len);
+  const uint8_t* pool = buf.data() + pool_off;
+  const gaddr guest_pool = KpGuestCopy(pool, pool_len);
   if (!guest_pool) return;
 
-  st.web_entries.resize(count);
+  std::vector<WebEntry> kept;
+  kept.reserve(count);
   for (uint32_t i = 0; i < count; ++i) {
     const uint8_t* p = buf.data() + 8 + size_t(i) * 16;
-    WebEntry& e = st.web_entries[i];
+    WebEntry e;
     std::memcpy(&e.hash, p, 8);
     std::memcpy(&e.offset, p + 8, 4);
     std::memcpy(&e.len, p + 12, 4);
+    // Drop entries outside the pool and non-blank entries with no
+    // terminator in their own bytes: the guest would read past them.
+    if (gtaiv_korean_patch::WebEntryKeep(pool, e.offset, e.len, pool_len)) kept.push_back(e);
   }
+  st.web_entries = std::move(kept);
   st.web_pool_guest = guest_pool;
   st.web_pool_size = pool_len;
 }
@@ -309,6 +348,12 @@ inline State& GetState() {
     if (!FileExistsHost("pc\\textures\\fonts_j.wtd") ||
         !FileExistsHost("common\\data\\fonts_j.dat")) {
       WarnF("gtaiv: KoreanPatch.ini found, but fonts_j.wtd or fonts_j.dat is missing\n");
+      return;
+    }
+    if (RussianText()) {
+      // The game's Russian text takes the region and fonts instead: with
+      // the mapping left on, glyphs would be drawn from the wrong atlases.
+      WarnF("gtaiv: KoreanPatch.ini found, but the game is in Russian: KoreanPatch ignored\n");
       return;
     }
     ParseIni(st, ini_host);
@@ -451,28 +496,47 @@ inline int MapAtlas(const State& st, uint8_t font, uint8_t sub, uint32_t glyph_c
 }
 
 inline void LoadKoreanAtlases(Ctx& c) {
+  // One load at a time, and never nested: the guest calls below run game
+  // code that can reach a load hook again, and the scratch slot is shared.
+  thread_local bool loading = false;
+  if (loading) return;
+  struct LoadingGuard {
+    ~LoadingGuard() { loading = false; }
+  };
+  loading = true;
+  LoadingGuard guard{};
   State& st = GetState();
   if (!st.enabled || st.atlases.empty()) return;
-  std::lock_guard<std::mutex> l(st.runtime_mu);
-  st.atlases[0].tex = Rd32(kKpFontTableBase + 2 * kKpFontStride + kKpFontTexOffset);
+  std::lock_guard<std::mutex> load_lock(st.load_mu);
+  SetAtlasTex(st, 0, Rd32(kKpFontTableBase + 2 * kKpFontStride + kKpFontTexOffset));
   if (st.atlases.size() > 1) {
-    if (!st.scratch_font_slot) {
-      uint8_t zeros[kKpFontStride]{};
-      st.scratch_font_slot = KpGuestCopy(zeros, sizeof(zeros));
-      st.atlas_name_va.assign(st.atlases.size(), 0);
-      for (size_t i = 1; i < st.atlases.size(); ++i) {
-        st.atlas_name_va[i] = KpGuestCopy(st.atlases[i].name.c_str(), st.atlases[i].name.size() + 1);
+    // The mutex guards only this setup, copied out before any call into
+    // the game: holding it across those calls blocked every glyph hook
+    // that took it and could re-enter from the game's own code.
+    gaddr scratch = 0;
+    std::vector<gaddr> names;
+    {
+      std::lock_guard<std::mutex> l(st.runtime_mu);
+      if (!st.scratch_font_slot) {
+        uint8_t zeros[kKpFontStride]{};
+        st.scratch_font_slot = KpGuestCopy(zeros, sizeof(zeros));
+        st.atlas_name_va.assign(st.atlases.size(), 0);
+        for (size_t i = 1; i < st.atlases.size(); ++i) {
+          st.atlas_name_va[i] = KpGuestCopy(st.atlases[i].name.c_str(), st.atlases[i].name.size() + 1);
+        }
       }
+      scratch = st.scratch_font_slot;
+      names = st.atlas_name_va;
     }
     KeepRegs kr(c);
-    for (size_t i = 1; i < st.atlases.size(); ++i) {
-      if (!st.atlas_name_va[i] || !st.scratch_font_slot) continue;
-      c.ecx = st.scratch_font_slot;
-      CallGuest(c, kFnGetTexFromWtd, {st.atlas_name_va[i]});
-      st.atlases[i].tex = Rd32(st.scratch_font_slot + kKpFontTexOffset);
+    for (size_t i = 1; i < names.size(); ++i) {
+      if (!names[i] || !scratch) continue;
+      c.ecx = scratch;
+      CallGuest(c, kFnGetTexFromWtd, {names[i]});
+      SetAtlasTex(st, i, Rd32(scratch + kKpFontTexOffset));
     }
   }
-  WarnF("gtaiv: KoreanPatch textures: font4=%08X%s%s\n", st.atlases[0].tex,
+  WarnF("gtaiv: KoreanPatch textures: font4=%08X%s%s\n", AtlasTex(st, 0),
         st.atlases.size() > 1 ? " font4g loaded" : "",
         st.atlases.size() > 2 ? " font4b loaded" : "");
 }
@@ -590,13 +654,13 @@ void f_008843E0(Ctx& c) {
   const uint8_t orig_sub = Rd8(korean_patch::kKpRenderSubFont);
   const int atlas_idx = korean_patch::MapAtlas(st, orig_font, orig_sub, glyph);
   if (atlas_idx < 0) {
-    if (st.enabled && orig_font == 2 && !st.atlases.empty() && st.atlases[0].tex) {
-      korean_patch::SwitchSlot2Tex(c, st.atlases[0].tex);
+    if (st.enabled && orig_font == 2 && !st.atlases.empty() && korean_patch::AtlasTex(st, 0)) {
+      korean_patch::SwitchSlot2Tex(c, korean_patch::AtlasTex(st, 0));
     }
     return f_008843E0_lifted(c);
   }
 
-  const uint32_t tex = st.atlases[atlas_idx].tex;
+  const uint32_t tex = korean_patch::AtlasTex(st, static_cast<size_t>(atlas_idx));
   if (tex) korean_patch::SwitchSlot2Tex(c, tex);
 
   const korean_patch::DrawCtx prev = korean_patch::t_draw;
@@ -627,9 +691,8 @@ void hook_00884A0F(Ctx& c) {
       if (ecol >= 0 && ecol <= 48 && erow >= 0 && erow <= 48) {
         const int eidx = erow * 49 + ecol;
         const uint16_t mapped = atlas.glyph_map[eidx];
-        if (mapped != 0xFFFF) {
-          const int ccol = mapped % atlas.cols;
-          const int crow = mapped / atlas.cols;
+        int ccol = 0, crow = 0;
+        if (mapped != 0xFFFF && gtaiv_korean_patch::GlyphCell(mapped, atlas.cols, &ccol, &crow)) {
           const float sx = atlas.cell / korean_patch::kGameGridCell;
           const float sy = atlas.cell_v / korean_patch::kGameGridCell;
           const float base_u = ecol * korean_patch::kGameGridCell;
@@ -640,9 +703,9 @@ void hook_00884A0F(Ctx& c) {
           hook::WrF32(uv_va + 4, orig_v_off + (v0 - base_v) * sy);
           hook::WrF32(uv_va + 8, orig_u_off + (u1 - base_u) * sx);
           hook::WrF32(uv_va + 12, orig_v_off + (v1 - base_v) * sy);
-        } else if (st.atlases[0].tex) {
+        } else if (korean_patch::AtlasTex(st, 0)) {
           // Missing from compact atlas: draw this single glyph from base font4.
-          korean_patch::SwitchSlot2Tex(c, st.atlases[0].tex);
+          korean_patch::SwitchSlot2Tex(c, korean_patch::AtlasTex(st, 0));
         }
       }
     }
@@ -658,8 +721,8 @@ bool KoreanSyncRenderTexture(Ctx& c) {
   if (!st.enabled) return false;
   const uint8_t rf = Rd8(korean_patch::kKpRenderFont);
   if (rf < 4) {
-    if (rf == 2 && !st.atlases.empty() && st.atlases[0].tex) {
-      korean_patch::SwitchSlot2Tex(c, st.atlases[0].tex);
+    if (rf == 2 && !st.atlases.empty() && korean_patch::AtlasTex(st, 0)) {
+      korean_patch::SwitchSlot2Tex(c, korean_patch::AtlasTex(st, 0));
     }
     const uint32_t tex = Rd32(korean_patch::kKpFontTableBase + rf * korean_patch::kKpFontStride +
                               korean_patch::kKpFontTexOffset);
@@ -759,7 +822,9 @@ void hook_004B41EA(Ctx& c) {
   }
   auto it = std::lower_bound(st.web_entries.begin(), st.web_entries.end(), h,
                              [](const korean_patch::WebEntry& e, uint64_t key) { return e.hash < key; });
-  if (it != st.web_entries.end() && it->hash == h && it->offset < st.web_pool_size) {
+  if (it != st.web_entries.end() && it->hash == h &&
+      gtaiv_korean_patch::WebEntryInPool(it->offset, it->len, st.web_pool_size) &&
+      (it->len > 0 || Rd8(st.web_pool_guest + it->offset) == 0)) {
     c.ebp = st.web_pool_guest + it->offset;
   }
 }
