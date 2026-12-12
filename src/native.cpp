@@ -539,14 +539,15 @@ bool AnticullOn() {
 // per sphere that the near and static rules did not keep, and the
 // direction is noted once a frame as the shadow mask is traced. The
 // frame counter at [0x010FCC30] (now_playing.cpp's) stamps the cache; a
-// fetch before the mask is traced caches "unknown" for that frame only.
+// fetch before the mask is traced is not cached: "unknown" retries on
+// the next ask within the same frame.
 bool SunToward(float toward[3]) {
   thread_local uint32_t frame = 0;
   thread_local float cached[3] = {};
   thread_local bool known = false;
   thread_local bool valid = false;
   const uint32_t now = native::Rd<uint32_t>(0x010FCC30);
-  if (!valid || now != frame) {
+  if (!valid || now != frame || !known) {
     valid = true;
     frame = now;
     known = ::recomp::gfx::RtSunToward(cached);
