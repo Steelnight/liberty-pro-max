@@ -590,7 +590,13 @@ void ApplyOptions(NSUserDefaults* d, NSInteger frameGenMode = -1) {
         stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     // The name the game shows is 15 letters at most (xlive's PlayerName,
     // as DefaultPlayerName); enforce it here too, not only for the default.
-    if ([pair[0] isEqualToString:kNetNameKey] && v.length > 15) v = [v substringToIndex:15];
+    // A cut inside a surrogate pair would leave a string with no UTF-8
+    // form (UTF8String nil, and setenv with nil crashes): drop the half.
+    if ([pair[0] isEqualToString:kNetNameKey] && v.length > 15) {
+      v = [v substringToIndex:15];
+      const unichar last = [v characterAtIndex:v.length - 1];
+      if (last >= 0xD800 && last <= 0xDBFF) v = [v substringToIndex:v.length - 1];
+    }
     // Empty unsets, so a value from the shell does not reach the game.
     if (v.length) setenv([pair[1] UTF8String], v.UTF8String, 1);
     else unsetenv([pair[1] UTF8String]);

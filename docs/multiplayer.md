@@ -33,7 +33,8 @@ elsewhere can still join:
 1. Both players install Tailscale and sign in to the same tailnet (or the
    host shares their Mac with the friend from Tailscale).
 2. The host opens Liberty Pro Max: the launcher's **Network** tab shows,
-   under **This Mac**, an address marked VPN (100.x.y.z). The host gives it
+   under **This Mac**, an address marked VPN (the tunnel interface's
+   address, often 100.x.y.z). The host gives it
    to the friend and creates a match as above.
 3. The friend enters that address in **Join host** on the **Network** tab,
    clicks **Play** and joins with **Custom Match** as above.

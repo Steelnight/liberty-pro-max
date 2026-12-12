@@ -11,6 +11,11 @@ tools/lift.sh                                              # the game's code to 
 cmake --preset release && cmake --build --preset release   # the game
 ```
 
+The `X86RECOMP` pin merges x86recomp's frame-generation and LAN commits
+(both based on `94d677c`, disjoint files). Until that merge commit is
+pushed to the `liberty` branch of Awis13/x86recomp, the checkout above
+needs the maintainer's vendor clone (fetch the pinned sha from it).
+
 The app is `out/build/release/Liberty Pro Max.app`; the plain executable,
 `out/build/release/gtaiv --game-dir "$GTAIV_GAME_DIR"`, starts without the
 launcher. For the app's icon, before the last build (with Pillow):

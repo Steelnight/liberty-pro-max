@@ -79,7 +79,7 @@ inline int MobileFrameLimit(NSInteger choice, int refresh) {
   }
 }
 inline void ApplyMobileOptions(NSUserDefaults* d, bool tv, int refresh) {
-  ApplyOptions(d);
+  ApplyOptions(d, 0);  // no frame generation on iOS/tvOS
   ApplyLauncherHud(d);
   // The TV launcher already used Metal to inspect/prewarm the cache.
   // The game layer therefore applies this explicit setting as well as

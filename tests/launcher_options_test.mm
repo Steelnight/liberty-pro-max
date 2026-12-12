@@ -278,6 +278,8 @@ void TestFrameGen() {
   EXPECT(std::getenv("GTAIV_VSYNC") == nullptr);
   EXPECT(std::getenv("GTAIV_FPS_LIMIT") == nullptr);
   unsetenv("RECOMP_FRAMEGEN");
+  unsetenv("RECOMP_FRAMES_IN_FLIGHT");
+  unsetenv("GTAIV_FPS_REPORT");
   [d removePersistentDomainForName:@"launcher_options_test.framegen"];
 }
 
@@ -303,6 +305,11 @@ void TestNetworkPlay() {
   [d setObject:@"  ABBA  " forKey:kNetNameKey];
   ApplyOptions(d);
   EXPECT(std::strcmp(std::getenv("GTAIV_NET_NAME"), "ABBA") == 0);
+  // A cut inside an emoji's surrogate pair must not reach setenv (its
+  // UTF-8 form does not exist): the half pair is dropped with the rest.
+  [d setObject:[NSString stringWithUTF8String:"12345678901234\xF0\x9F\x98\x80x"] forKey:kNetNameKey];
+  ApplyOptions(d);
+  EXPECT(std::strcmp(std::getenv("GTAIV_NET_NAME"), "12345678901234") == 0);
   unsetenv("GTAIV_NET_NAME");
   unsetenv("GTAIV_NET_HOSTS");
   [d removePersistentDomainForName:@"launcher_options_test.network"];

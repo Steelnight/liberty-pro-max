@@ -641,9 +641,9 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     RegisterDefaults(d);
 #if TARGET_OS_TV
     // Apple TV: no settings screen yet; its own defaults (1920x1080, SMAA,
-    // the episodes on: TvDefaults).
+    // the episodes on: TvDefaults). Frame generation is not offered here.
     [d registerDefaults:TvDefaults()];
-    ApplyOptions(d);
+    ApplyOptions(d, 0);
     setenv("GTAIV_VSYNC", "1", 1);
     *launcher_args = {"-width", "1920", "-height", "1080"};
 #else
@@ -692,7 +692,7 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     window.hidden = YES;
     window.rootViewController = nil;
 
-    ApplyOptions(d);
+    ApplyOptions(d, 0);  // no frame generation on iOS/tvOS (see tvOS above)
     ApplyLauncherLanguage(d);
     ApplyLauncherHud(d);
     // The Mac's vsync choice does not apply: here the flag only makes a
