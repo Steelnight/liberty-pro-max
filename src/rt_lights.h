@@ -225,11 +225,11 @@ inline uint32_t ConvertList(const uint8_t* records, uint32_t n, RtLight* out, Li
     }
     if (out[c.kept].kind == recomp::gfx::RtLightKind::Spot) c.spots++;
     const uint32_t flags = out[c.kept].flags;
-    if (((flags & recomp::gfx::kRtLightModelMask) >> recomp::gfx::kRtLightModelShift) == 1)
+    if (recomp::gfx::RtLightModel(flags) == 1)
       c.fillers++;
     else
       c.volumes++;
-    if (((flags & recomp::gfx::kRtLightClassMask) >> recomp::gfx::kRtLightClassShift) == 3) c.class_one++;
+    if (recomp::gfx::RtLightClass(flags) == 3) c.class_one++;
     c.kept++;
   }
   if (counts) *counts = c;
