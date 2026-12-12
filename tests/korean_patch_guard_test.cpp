@@ -1,6 +1,8 @@
 // The KoreanPatch ini/web guards (src/korean_patch_guard.h).
 
+#include <cmath>
 #include <cstdio>
+#include <limits>
 
 #include "korean_patch_guard.h"
 
@@ -9,10 +11,15 @@ namespace {
 namespace kp = gtaiv_korean_patch;
 
 bool CompactReady() {
-  const bool ok = kp::CompactReady(16, 0.02f, 0.02f) && !kp::CompactReady(0, 0.02f, 0.02f) &&
-                  !kp::CompactReady(-3, 0.02f, 0.02f) && !kp::CompactReady(16, 0.0f, 0.02f) &&
-                  !kp::CompactReady(16, 0.02f, -1.0f);
-  std::printf("%s compact needs positive cols and cells\n", ok ? "ok  " : "FAIL");
+  const float inf = std::numeric_limits<float>::infinity();
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const bool ok = kp::CompactReady(16, 0.02f, 0.02f) && kp::CompactReady(16, 1.0f, 1.0f) &&
+                  !kp::CompactReady(0, 0.02f, 0.02f) && !kp::CompactReady(-3, 0.02f, 0.02f) &&
+                  !kp::CompactReady(16, 0.0f, 0.02f) && !kp::CompactReady(16, 0.02f, -1.0f) &&
+                  !kp::CompactReady(16, inf, 0.02f) && !kp::CompactReady(16, 0.02f, inf) &&
+                  !kp::CompactReady(16, nan, 0.02f) && !kp::CompactReady(16, 0.02f, nan) &&
+                  !kp::CompactReady(16, 2.0f, 0.02f) && !kp::CompactReady(16, 0.02f, 2.0f);
+  std::printf("%s compact needs positive finite cells of at most 1\n", ok ? "ok  " : "FAIL");
   return ok;
 }
 

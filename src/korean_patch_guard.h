@@ -7,15 +7,18 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 
 namespace gtaiv_korean_patch {
 
 // Whether an atlas section with these values can be the compact kind:
 // every value comes from the ini, so each must be checked where it is
-// used, not only where the glyphs were read.
+// used, not only where the glyphs were read. A cell is a share of the
+// texture: finite and at most 1 (an infinite or huge ini value is not).
 inline bool CompactReady(int cols, float cell, float cell_v) {
-  return cols > 0 && cell > 0.0f && cell_v > 0.0f;
+  return cols > 0 && std::isfinite(cell) && cell > 0.0f && cell <= 1.0f && std::isfinite(cell_v) && cell_v > 0.0f &&
+         cell_v <= 1.0f;
 }
 
 // A mapped glyph's column and row in a compact atlas of `cols` columns.
