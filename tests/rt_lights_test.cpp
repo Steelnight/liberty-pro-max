@@ -312,6 +312,46 @@ void TrainChecks() {
   Check(rl::PlaceAddress(0xFFFFFFC4, 0x10000000, &at) && at == 0xFFFFFFF4, "place: floats may end at the top");
   Check(!rl::PlaceAddress(0xFFFFFFC5, 0x10000000, &at), "place: one byte past the top rejected");
   Check(!rl::PlaceAddress(0xFFFFFFF0, 0x10000000, &at), "place: a matrix at the top rejected");
+  {
+    // TrainPlaces' scan throttle (rt_lights.h TrainScanThrottle): a fresh
+    // throttle rescans at once, a steady identity only every 8th call, an
+    // identity change (pool, cars, flags, count, stride) at once, and the call
+    // counter wrapping past 2^32 keeps the cadence.
+    rl::TrainScanThrottle t;
+    Check(t.Due(0x1000, 0x2000, 0x3000, 17, 0x200) && !t.Due(0x1000, 0x2000, 0x3000, 17, 0x200),
+          "train scan throttle: the first call rescans, the next steady one does not");
+    bool cadence = true;
+    for (int i = 0; i < 6; i++) cadence = cadence && !t.Due(0x1000, 0x2000, 0x3000, 17, 0x200);
+    cadence = cadence && t.Due(0x1000, 0x2000, 0x3000, 17, 0x200);  // the 9th call, 8 after the first scan
+    Check(cadence, "train scan throttle: a steady identity rescans 1 in 8 calls");
+    const struct {
+      uint32_t pool, cars, flags, count, stride;
+      const char* what;
+    } changed[] = {
+        {0x1004, 0x2000, 0x3000, 17, 0x200, "pool"},
+        {0x1000, 0x2004, 0x3000, 17, 0x200, "cars"},
+        {0x1000, 0x2000, 0x3004, 17, 0x200, "flags"},
+        {0x1000, 0x2000, 0x3000, 18, 0x200, "count"},
+        {0x1000, 0x2000, 0x3000, 17, 0x204, "stride"},
+    };
+    for (const auto& k : changed) {
+      rl::TrainScanThrottle fresh;
+      fresh.Due(0x1000, 0x2000, 0x3000, 17, 0x200);
+      char msg[80];
+      std::snprintf(msg, sizeof msg, "train scan throttle: a %s change rescans at once", k.what);
+      Check(fresh.Due(k.pool, k.cars, k.flags, k.count, k.stride), msg);
+    }
+    rl::TrainScanThrottle none;
+    Check(none.Due(0, 0, 0, 0, 0) && !none.Due(0, 0, 0, 0, 0),
+          "train scan throttle: no pool rescans first, then not steady calls");
+    rl::TrainScanThrottle wrap;
+    wrap.Due(0x1000, 0x2000, 0x3000, 17, 0x200);
+    wrap.turn = 0xFFFFFFF8u;
+    bool wrapped = wrap.Due(0x1000, 0x2000, 0x3000, 17, 0x200);
+    for (int i = 0; i < 7; i++) wrapped = wrapped && !wrap.Due(0x1000, 0x2000, 0x3000, 17, 0x200);
+    wrapped = wrapped && wrap.Due(0x1000, 0x2000, 0x3000, 17, 0x200);
+    Check(wrapped, "train scan throttle: the cadence continues across the call counter's wrap");
+  }
 }
 
 }  // namespace

@@ -247,4 +247,35 @@ inline bool PlaceAddress(uint32_t matrix, uint32_t car, uint32_t* at) {
   return true;
 }
 
+// When TrainPlaces rescans the vehicle pool (rt_lights.cpp): the walk is
+// up to 4096 cars, every frame was the cost; trains' matrices move slowly
+// against the 13 m-wide exclusion boxes they feed, and the
+// SetRtPlainPlaces consumers tolerate a place a few frames stale, so a
+// steady pool is rescanned only every kTrainScanEvery-th call. A change
+// of identity (pool, cars, flags, count, stride) rescans at once. The
+// flags' contents (a car (de)activating) and the cars' matrices moving
+// are not identity: that staleness, up to kTrainScanEvery calls, is
+// accepted by design (see above). `turn` counts calls modulo the cadence and
+// wraps harmlessly: unsigned wrap is defined, and 2^32 is a multiple of
+// kTrainScanEvery, so the cadence continues seamlessly across the wrap.
+inline constexpr uint32_t kTrainScanEvery = 8;
+struct TrainScanThrottle {
+  uint32_t pool = 0, cars = 0, flags = 0, count = 0, stride = 0;
+  uint32_t turn = 0;  // calls so far
+  bool valid = false;
+  bool Due(uint32_t pool_, uint32_t cars_, uint32_t flags_, uint32_t count_, uint32_t stride_) {
+    const bool changed =
+        !valid || pool != pool_ || cars != cars_ || flags != flags_ || count != count_ || stride != stride_;
+    pool = pool_;
+    cars = cars_;
+    flags = flags_;
+    count = count_;
+    stride = stride_;
+    valid = true;
+    const bool periodic = turn % kTrainScanEvery == 0;
+    turn++;
+    return changed || periodic;
+  }
+};
+
 }  // namespace gtaiv_rt_lights

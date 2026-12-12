@@ -59,6 +59,15 @@ for v in llvm@23 llvm@22 llvm; do
   fi
 done
 
+# Measure the vendor's fast-trace static BLAS in every run below (ctest +
+# smoke): on by default for the test run only (the vendor default stays
+# off); an explicit RECOMP_RT_BLAS_FAST_TRACE=0 in the environment gives
+# a baseline run. Needs macOS 26+ (vendor rt_scene.mm); on older macOS
+# the vendor warns and falls back to the default BLAS usage, so this
+# does not fail the script.
+: "${RECOMP_RT_BLAS_FAST_TRACE:=1}"
+export RECOMP_RT_BLAS_FAST_TRACE
+
 say "configure + build lifter"
 cmake --preset release -DGTAIV_TESTS=ON "${llvm_args[@]}"
 cmake --build --preset release --target recomp_lift
@@ -79,7 +88,7 @@ cmake --build --preset release
 [ -x out/build/release/gtaiv ] || die "no out/build/release/gtaiv after build"
 
 say "ctest with GTAIV_GAME_DIR (real-shader halves must run, not skip)"
-ctest_log=$(mktemp "${TMPDIR:-/tmp}/full_game_test_ctest.XXXXXX.log")
+ctest_log=$(mktemp "${TMPDIR:-/tmp}/full_game_test_ctest.XXXXXX")
 if ! ctest --test-dir out/build/release --output-on-failure 2>&1 | tee "$ctest_log"; then
   die "ctest failed (log: $ctest_log)"
 fi
@@ -92,7 +101,7 @@ python3 -m unittest discover -s tests
 
 if [ "$smoke" != 0 ]; then
   say "smoke run: gtaiv for ${smoke}s"
-  smoke_log=$(mktemp "${TMPDIR:-/tmp}/full_game_test_smoke.XXXXXX.log")
+  smoke_log=$(mktemp "${TMPDIR:-/tmp}/full_game_test_smoke.XXXXXX")
   out/build/release/gtaiv --game-dir "$GAME_DIR" >"$smoke_log" 2>&1 &
   pid=$!
   sleep "$smoke"
