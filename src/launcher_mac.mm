@@ -803,10 +803,17 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   [adv cellForView:self.rayTracing].row.hidden = !rays;
   [adv cellForView:rayNote].row.hidden = !rays;
   self.generalGrid = grid;
-  // The lit scene's denoiser is off unless asked for (GTAIV_RT_DENOISE=1):
-  // without it ray tracing keeps the anti-aliasing and resolution chosen.
+  // The lit scene's denoiser: on when GTAIV_RT_DENOISE=1 asks for it, else
+  // by default only under MetalFX upscaling with ray tracing on (at native
+  // resolution it costs about what the upscaler saves); an explicit '0'
+  // keeps it off. ApplyOptions fills the same default into the game's
+  // environment; without it ray tracing keeps the anti-aliasing and
+  // resolution chosen.
   const char* dn = std::getenv("GTAIV_RT_DENOISE");
-  self.denoiser = rays && dn && *dn == '1' && recomp::gfx::RtDenoiseSupported(MTLCreateSystemDefaultDevice());
+  const bool upscaling = MetalFXUpscaling(self.antialiasing.indexOfSelectedItem, self.metalfxScale.selectedTag,
+                                          self.metalfxCustomPercent);
+  self.denoiser = rays && recomp::gfx::RtDenoiseSupported(MTLCreateSystemDefaultDevice()) &&
+                  ((dn && *dn == '1') || ((!dn || !*dn) && self.rayTracing.indexOfSelectedItem > 0 && upscaling));
   self.rayTracing.target = self;
   self.rayTracing.action = @selector(rayTracingChanged:);
   [self rayTracingChanged:nil];

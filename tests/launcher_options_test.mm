@@ -433,6 +433,54 @@ void TestRayTracing() {
   [d removePersistentDomainForName:@"launcher_options_test.rays"];
 }
 
+// The denoiser's default (ApplyOptions): on only when the shell is silent,
+// ray tracing is on and MetalFX upscales; a shell '1' or '0' always wins.
+void TestDenoiserDefault() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.denoise"];
+  [d removePersistentDomainForName:@"launcher_options_test.denoise"];
+  RegisterDefaults(d);
+  auto applied = [&] {
+    ApplyOptions(d);
+    const char* e = std::getenv("GTAIV_RT_DENOISE");
+    return std::string(e ? e : "(unset)");
+  };
+  auto set = [&](NSInteger rt, NSInteger aa, NSInteger scale, NSInteger percent) {
+    [d setInteger:rt forKey:kRayTracingKey];
+    [d setInteger:aa forKey:kAntiAliasingKey];
+    [d setInteger:scale forKey:kMetalFXScaleKey];
+    [d setInteger:percent forKey:kMetalFXCustomScaleKey];
+  };
+  unsetenv("GTAIV_RT_DENOISE");
+  set(1, 2, 1, 85);
+  EXPECT(applied() == "1");  // MetalFX, quality tier: upscaling
+  unsetenv("GTAIV_RT_DENOISE");
+  set(1, 4, 3, 85);
+  EXPECT(applied() == "1");  // SMAA + MetalFX spatial, performance tier
+  unsetenv("GTAIV_RT_DENOISE");
+  set(2, 2, kMetalFXCustomScale, 85);
+  EXPECT(applied() == "1");  // the player's own 85%
+  unsetenv("GTAIV_RT_DENOISE");
+  set(1, 2, 0, 85);
+  EXPECT(applied() == "(unset)");  // native: no upscaling
+  unsetenv("GTAIV_RT_DENOISE");
+  set(1, 2, kMetalFXCustomScale, 100);
+  EXPECT(applied() == "(unset)");  // the player's own at native
+  unsetenv("GTAIV_RT_DENOISE");
+  set(1, 3, 1, 85);
+  EXPECT(applied() == "(unset)");  // TAA: the scale does not apply
+  unsetenv("GTAIV_RT_DENOISE");
+  set(0, 2, 1, 85);
+  EXPECT(applied() == "(unset)");  // ray tracing off
+  setenv("GTAIV_RT_DENOISE", "0", 1);
+  set(1, 2, 1, 85);
+  EXPECT(applied() == "0");  // an explicit 0 wins over the default
+  setenv("GTAIV_RT_DENOISE", "1", 1);
+  set(0, 3, 0, 100);
+  EXPECT(applied() == "1");  // an explicit 1 wins outright
+  unsetenv("GTAIV_RT_DENOISE");
+  [d removePersistentDomainForName:@"launcher_options_test.denoise"];
+}
+
 // The one move to storing only changes: what earlier versions stored on
 // Play, the old defaults among it.
 void TestClearedOnce() {
@@ -543,6 +591,7 @@ int main() {
     TestTvDefaults();
     TestLauncherLanguage();
     TestRayTracing();
+    TestDenoiserDefault();
   }
   if (g_failures) return 1;
   std::puts("launcher_options_test: ok");
