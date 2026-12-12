@@ -93,7 +93,8 @@ struct IconCheck {
        wtd(system: entrySystem(namePtr: 0x5000_0100, entryPtr: 0x6000_0040),
            graphics: [UInt8](repeating: 0, count: 32))),
       ("array in graphics segment",
-       wtd(system: wtdArraySystem(), graphics: [UInt8](repeating: 0, count: 32))),
+       wtd(system: entrySystem(namePtr: 0x5000_0100, arrayPtr: 0x6000_0040),
+           graphics: [UInt8](repeating: 0, count: 32))),
       // 8192x2052 DXT1 with its full 8.4 MB of graphics: only the pixel
       // cap rejects it (without the cap it would decode).
       ("dimensions over the cap",
@@ -114,11 +115,12 @@ struct IconCheck {
     }
   }
 
-  // A zlib stream of stored (uncompressed) blocks, as texture() reads:
-  // header 2 bytes, per block LEN/NLEN + payload (the last block marked
-  // final), then Adler-32 big-endian.
-  static func zlibStored(_ payload: [UInt8]) -> [UInt8] {
-    var out: [UInt8] = [0x78, 0x9C]
+  // Raw deflate stored blocks, as texture() reads them from offset 14
+  // (the file's own 2-byte zlib header at 12-13 is skipped by that offset,
+  // and Apple's .zlib wants the raw stream): per block LEN/NLEN + payload,
+  // the last block marked final.
+  static func zlibRaw(_ payload: [UInt8]) -> [UInt8] {
+    var out: [UInt8] = []
     if payload.isEmpty {
       out += [0x01, 0, 0, 0xFF, 0xFF]
     } else {
@@ -132,24 +134,17 @@ struct IconCheck {
         at += n
       }
     }
-    var a: UInt32 = 1, b: UInt32 = 0
-    for byte in payload {
-      a = (a + UInt32(byte)) % 65521
-      b = (b + a) % 65521
-    }
-    let adler = (b << 16) | a
-    out += [UInt8((adler >> 24) & 0xFF), UInt8((adler >> 16) & 0xFF), UInt8((adler >> 8) & 0xFF),
-            UInt8(adler & 0xFF)]
     return out
   }
 
-  // A .wtd: magic, flags at 8 (system size = field << 8), then the stream.
+  // A .wtd: magic, flags at 8 (system size = field << 8), the zlib header
+  // at 12-13, then the raw deflate stream at 14.
   static func wtd(system: [UInt8], graphics: [UInt8]) -> [UInt8] {
     precondition(system.count % 256 == 0)
     let field = system.count / 256
     var out: [UInt8] = [0x52, 0x53, 0x43, 0x05, 0, 0, 0, 0,
-                        UInt8(field & 0xFF), UInt8((field >> 8) & 0xFF), 0, 0, 0, 0]
-    out += zlibStored(system + graphics)
+                        UInt8(field & 0xFF), UInt8((field >> 8) & 0xFF), 0, 0, 0x78, 0x9C]
+    out += zlibRaw(system + graphics)
     return out
   }
 
@@ -162,23 +157,11 @@ struct IconCheck {
   // One DXT1 entry at 0x40 named by the string at `namePtr`, body at
   // graphics offset 0 -- valid except for whatever the caller varies.
   static func entrySystem(namePtr: UInt32, w: UInt16 = 8, h: UInt16 = 8,
-                          entryPtr: UInt32 = 0x5000_0040) -> [UInt8] {
+                          entryPtr: UInt32 = 0x5000_0040, arrayPtr: UInt32 = 0x5000_0040) -> [UInt8] {
     system([
-      (0x18, u32le(0x5000_0040)), (0x1C, u16le(1)),
+      (0x18, u32le(arrayPtr)), (0x1C, u16le(1)),
       (0x40, u32le(entryPtr)), (0x54, u32le(namePtr)),
       (0x5C, u16le(w)), (0x5E, u16le(h)),
-      (0x60, [0x44, 0x58, 0x54, 0x31]),
-      (0x88, u32le(0x6000_0000)),
-      (0x100, [0x67, 0x74, 0x61, 0x2E, 0x64, 0x64, 0x73, 0x00]),
-    ], size: 512)
-  }
-
-  // The same valid entry, but the array pointer itself in segment 6.
-  static func wtdArraySystem() -> [UInt8] {
-    system([
-      (0x18, u32le(0x6000_0040)), (0x1C, u16le(1)),
-      (0x40, u32le(0x5000_0040)), (0x54, u32le(0x5000_0100)),
-      (0x5C, u16le(8)), (0x5E, u16le(8)),
       (0x60, [0x44, 0x58, 0x54, 0x31]),
       (0x88, u32le(0x6000_0000)),
       (0x100, [0x67, 0x74, 0x61, 0x2E, 0x64, 0x64, 0x73, 0x00]),
