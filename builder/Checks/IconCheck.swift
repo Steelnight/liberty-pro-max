@@ -67,6 +67,11 @@ struct IconCheck {
     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: dir) }
     let magic: [UInt8] = [0x52, 0x53, 0x43, 0x05]
+    // A deflate bomb: a small raw-deflate stream (NSData's .zlib is raw
+    // deflate, as texture() reads from offset 14) expanding to one byte
+    // past the 64 MiB decompression cap.
+    let bomb = [UInt8](try (Data(repeating: 0, count: 64 * 1024 * 1024 + 1) as NSData)
+      .compressed(using: .zlib) as Data)
     var cases: [(String, [UInt8])] = [
       ("empty", []),
       ("13-byte header", magic + [UInt8](repeating: 0, count: 9)),
@@ -100,6 +105,9 @@ struct IconCheck {
       ("dimensions over the cap",
        wtd(system: entrySystem(namePtr: 0x5000_0100, w: 8192, h: 2052),
            graphics: [UInt8](repeating: 0, count: 2048 * 513 * 8))),
+      // Only the output cap rejects it: the file is small, the expansion huge.
+      ("decompression bomb",
+       magic + [UInt8](repeating: 0, count: 8) + [0x78, 0x9C] + bomb),
     ]
     for (name, bytes) in cases {
       let url = dir.appendingPathComponent("\(name).wtd")

@@ -3,6 +3,7 @@
 // bevelled letters on black, on a rounded plate. Made on this Mac from the
 // player's own files, so nothing of the game ships in the Builder.
 
+import Compression
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -44,11 +45,12 @@ enum AppIcon {
     }
     let flags = Int(u32(raw, 8))
     let systemSize = (flags & 0x7FF) << (((flags >> 11) & 0xF) + 8)
-    // The stream has a 2-byte zlib header; Apple's .zlib decompressor wants raw deflate.
-    let data = [UInt8](try (Data(raw[14...]) as NSData).decompressed(using: .zlib) as Data)
+    // The stream has a 2-byte zlib header at 12-13; from 14 it is raw
+    // deflate (Compression's .zlib). Decompression is capped: a crafted
+    // stream expanding past the cap throws instead of exhausting memory.
+    let data = try decompress(Array(raw[14...]), limit: 64 * 1024 * 1024, in: wtd.lastPathComponent)
     guard systemSize <= data.count else { throw Failure("\(wtd.lastPathComponent) is damaged.") }
     let system = Array(data[..<systemSize])
-    let graphics = Array(data[systemSize...])
 
     // The array pointer and count read next, at 0x18 and 0x1C.
     guard system.count >= 0x1E else { throw Failure("\(wtd.lastPathComponent) is damaged.") }
@@ -77,8 +79,10 @@ enum AppIcon {
       // (4096x4096 RGBA) instead of allocating whatever it asks for.
       guard width * height <= 16_777_216 else { throw Failure("\(name) is damaged.") }
       let size = max(1, (width + 3) / 4) * max(1, (height + 3) / 4) * (format == "DXT1" ? 8 : 16)
-      guard body.offset + size <= graphics.count else { throw Failure("\(name) is damaged.") }
-      return decodeDXT(graphics, start: body.offset, width: width, height: height, format: format)
+      // No copy of the graphics part: the body is read out of `data`
+      // at its system-adjusted offset.
+      guard body.offset + size <= data.count - systemSize else { throw Failure("\(name) is damaged.") }
+      return decodeDXT(data, start: systemSize + body.offset, width: width, height: height, format: format)
     }
     throw Failure("\(wtd.lastPathComponent) has no \(name).")
   }
@@ -333,6 +337,51 @@ enum AppIcon {
   }
 
   // MARK: - .wtd and DXT
+
+  /// Raw-deflate decompression, streamed in chunks and capped at `limit`
+  /// bytes of output: a stream expanding past it fails (the caller keeps
+  /// the default icon) instead of expanding unbounded in memory.
+  private static func decompress(_ src: [UInt8], limit: Int, in file: String) throws -> [UInt8] {
+    guard !src.isEmpty else { throw Failure("\(file) is damaged.") }
+    let dummy = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+    defer { dummy.deallocate() }
+    var stream = compression_stream(dst_ptr: dummy, dst_size: 0, src_ptr: dummy, src_size: 0, state: nil)
+    guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+        == COMPRESSION_STATUS_OK else {
+      throw Failure("\(file) is damaged.")
+    }
+    var out: [UInt8] = []
+    var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+    var failed = false
+    src.withUnsafeBufferPointer { s in
+      stream.src_ptr = s.baseAddress!
+      stream.src_size = s.count
+      chunk.withUnsafeMutableBufferPointer { c in
+        while !failed {
+          stream.dst_ptr = c.baseAddress!
+          stream.dst_size = c.count
+          let srcBefore = stream.src_size
+          let dstBefore = stream.dst_size
+          let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+          let produced = dstBefore - stream.dst_size
+          if produced > 0 {
+            if out.count + produced > limit {
+              failed = true
+            } else {
+              out.append(contentsOf: UnsafeBufferPointer(start: c.baseAddress, count: produced))
+            }
+          }
+          if status == COMPRESSION_STATUS_END { break }
+          if status != COMPRESSION_STATUS_OK || (produced == 0 && stream.src_size == srcBefore) {
+            failed = true
+          }
+        }
+      }
+    }
+    compression_stream_destroy(&stream)
+    guard !failed else { throw Failure("\(file) is damaged.") }
+    return out
+  }
 
   // Callers bound-check `o` first (texture() above, decodeDXT's size guard).
   private static func u16(_ b: [UInt8], _ o: Int) -> UInt16 {
