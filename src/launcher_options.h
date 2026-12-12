@@ -498,10 +498,9 @@ inline NSInteger RayTracingIndex(NSUserDefaults* d) {
 }
 
 // The options as the game reads them: environment variables of this process.
-// frameGenMode is the mode in force this launch when the caller knows it
-// (the Mac launcher passes 0 where the GPU/system cannot generate
-// frames); -1 reads the stored choice, as the iOS/tvOS launchers do (they
-// offer no frame generation of their own).
+// frameGenMode is the mode in force this launch: production callers pass
+// it (the Mac: supported ? stored : 0; iOS/tvOS: 0, they offer none); -1
+// reads the stored choice and exists for the tests.
 void ApplyOptions(NSUserDefaults* d, NSInteger frameGenMode = -1) {
   setenv("GTAIV_FULLSCREEN", [d boolForKey:kWindowKey] ? "window" : "desktop", 1);
   setenv("GTAIV_TOUCH", [d boolForKey:kTouchKey] ? "1" : "0", 1);
@@ -598,7 +597,9 @@ void ApplyOptions(NSUserDefaults* d, NSInteger frameGenMode = -1) {
       if (last >= 0xD800 && last <= 0xDBFF) v = [v substringToIndex:v.length - 1];
     }
     // Empty unsets, so a value from the shell does not reach the game.
-    if (v.length) setenv([pair[1] UTF8String], v.UTF8String, 1);
+    // A string with no UTF-8 form (a lone surrogate from a crafted
+    // defaults plist) unsets too: setenv with a null value crashes.
+    if (const char* u = v.UTF8String; v.length && u) setenv([pair[1] UTF8String], u, 1);
     else unsetenv([pair[1] UTF8String]);
   }
   setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);

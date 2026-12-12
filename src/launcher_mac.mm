@@ -925,8 +925,10 @@ static NSString* OwnAddresses() {
       const bool tunnel = !strncmp(i->ifa_name, "utun", 4) || !strncmp(i->ifa_name, "zt", 2) ||
                           !strncmp(i->ifa_name, "feth", 4) || !strncmp(i->ifa_name, "ipsec", 5) ||
                           !strncmp(i->ifa_name, "ppp", 3);
-      // Only en* is this network's LAN; bridge/vmnet/awdl addresses are neither.
-      NSMutableArray<NSString*>* into = tunnel ? vpn : (!strncmp(i->ifa_name, "en", 2) ? lan : nil);
+      // Only en* (and bridge100, Internet Sharing's) is this network's LAN;
+      // vmnet/awdl addresses are neither.
+      NSMutableArray<NSString*>* into =
+          tunnel ? vpn : (!strncmp(i->ifa_name, "en", 2) || !strncmp(i->ifa_name, "bridge100", 9) ? lan : nil);
       if (into && ![into containsObject:addr]) [into addObject:addr];
     }
     freeifaddrs(list);

@@ -310,6 +310,13 @@ void TestNetworkPlay() {
   [d setObject:[NSString stringWithUTF8String:"12345678901234\xF0\x9F\x98\x80x"] forKey:kNetNameKey];
   ApplyOptions(d);
   EXPECT(std::strcmp(std::getenv("GTAIV_NET_NAME"), "12345678901234") == 0);
+  // A lone surrogate anywhere (here inside the kept length) has no UTF-8
+  // form: the variable is unset rather than crashing setenv.
+  const unichar lone[] = {'A', 0xD800, 'B'};
+  [d setObject:[NSString stringWithCharacters:lone length:3] forKey:kNetNameKey];
+  setenv("GTAIV_NET_NAME", "stale", 1);
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_NET_NAME") == nullptr);
   unsetenv("GTAIV_NET_NAME");
   unsetenv("GTAIV_NET_HOSTS");
   [d removePersistentDomainForName:@"launcher_options_test.network"];
