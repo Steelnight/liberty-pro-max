@@ -639,9 +639,12 @@ void f_004151B0(Ctx& c) {
     // Perspective first: near, big and cast all need it, so an
     // orthographic viewport (every cascade shadow pass) pays this one
     // guest read, not the camera/sphere/radius floats besides, and
-    // falls through to the game's own test below.
+    // falls through to the game's own test below. With the trace on
+    // (GTAIV_RT_TRACE_AT) the old path runs for ortho too, so its
+    // counters and miss recording stay as they were; the perspective
+    // gates below still give the old answers (nothing kept).
     const bool perspective = Rd<uint8_t>(vp + ac::kPerspective) != 0;
-    if (perspective) {
+    if (perspective || Trace().on) {
       const float cam[3] = {F(Rd<uint32_t>(vp + ac::kCameraPos)), F(Rd<uint32_t>(vp + ac::kCameraPos + 4)),
                             F(Rd<uint32_t>(vp + ac::kCameraPos + 8))};
       const float p[3] = {F(Rd<uint32_t>(c.esp + 4)), F(Rd<uint32_t>(c.esp + 8)), F(Rd<uint32_t>(c.esp + 12))};
