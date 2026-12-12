@@ -67,12 +67,28 @@ struct IconCheck {
     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: dir) }
     let magic: [UInt8] = [0x52, 0x53, 0x43, 0x05]
-    let cases: [(String, [UInt8])] = [
+    var cases: [(String, [UInt8])] = [
       ("empty", []),
       ("13-byte header", magic + [UInt8](repeating: 0, count: 9)),
       ("header only", magic + [UInt8](repeating: 0, count: 10)),
       ("no deflate stream", magic + [UInt8](repeating: 0, count: 10) + [0x78, 0x9C]),
       ("garbage stream", magic + [UInt8](repeating: 0, count: 10) + [0x78, 0x9C, 0xFF, 0xFF, 0xFF, 0xFF]),
+    ]
+    // Valid zlib streams reaching the deeper guards in texture(): a tiny
+    // system, offsets at or past the end, a name pointer out of range, a
+    // body past the graphics, and a name pointer in the wrong segment.
+    cases += [
+      ("system size zero", wtd(system: [], graphics: [UInt8](repeating: 0, count: 16))),
+      ("array at end, count two",
+       wtd(system: system([(0x18, u32le(0x5000_00FC)), (0x1C, u16le(2))]), graphics: [])),
+      ("entry near end",
+       wtd(system: system([(0x18, u32le(0x5000_0040)), (0x1C, u16le(1)), (0x40, u32le(0x5000_00F0))]), graphics: [])),
+      ("name pointer out of range",
+       wtd(system: system([(0x18, u32le(0x5000_0040)), (0x1C, u16le(1)), (0x40, u32le(0x5000_0040)),
+                           (0x54, u32le(0x5000_270F))]), graphics: [])),
+      ("body past graphics", wtd(system: entrySystem(namePtr: 0x5000_0100), graphics: [])),
+      ("name in graphics segment",
+       wtd(system: entrySystem(namePtr: 0x6000_0100), graphics: [UInt8](repeating: 0, count: 32))),
     ]
     for (name, bytes) in cases {
       let url = dir.appendingPathComponent("\(name).wtd")
@@ -86,6 +102,59 @@ struct IconCheck {
       guard threw else { throw Failure("damaged case \(name): texture() did not throw") }
       print("ok: \(name) throws")
     }
+  }
+
+  // A zlib stream of one stored (uncompressed) block, as texture() reads:
+  // header 2 bytes, LEN/NLEN, the payload, then Adler-32 big-endian.
+  static func zlibStored(_ payload: [UInt8]) -> [UInt8] {
+    var out: [UInt8] = [0x78, 0x9C, 0x01, UInt8(payload.count & 0xFF), UInt8((payload.count >> 8) & 0xFF)]
+    let nlen = ~UInt16(payload.count)
+    out += [UInt8(nlen & 0xFF), UInt8((nlen >> 8) & 0xFF)]
+    out += payload
+    var a: UInt32 = 1, b: UInt32 = 0
+    for byte in payload {
+      a = (a + UInt32(byte)) % 65521
+      b = (b + a) % 65521
+    }
+    let adler = (b << 16) | a
+    out += [UInt8((adler >> 24) & 0xFF), UInt8((adler >> 16) & 0xFF), UInt8((adler >> 8) & 0xFF),
+            UInt8(adler & 0xFF)]
+    return out
+  }
+
+  // A .wtd: magic, flags at 8 (system size = field << 8), then the stream.
+  static func wtd(system: [UInt8], graphics: [UInt8]) -> [UInt8] {
+    precondition(system.count % 256 == 0)
+    let field = system.count / 256
+    var out: [UInt8] = [0x52, 0x53, 0x43, 0x05, 0, 0, 0, 0,
+                        UInt8(field & 0xFF), UInt8((field >> 8) & 0xFF), 0, 0, 0, 0]
+    out += zlibStored(system + graphics)
+    return out
+  }
+
+  static func system(_ edits: [(Int, [UInt8])], size: Int = 256) -> [UInt8] {
+    var s = [UInt8](repeating: 0, count: size)
+    for (at, bytes) in edits { s.replaceSubrange(at..<(at + bytes.count), with: bytes) }
+    return s
+  }
+
+  // One DXT1 entry at 0x40 named by the string at `namePtr`, 8x8, body at
+  // graphics offset 0 -- valid except for whatever the caller varies.
+  static func entrySystem(namePtr: UInt32) -> [UInt8] {
+    system([
+      (0x18, u32le(0x5000_0040)), (0x1C, u16le(1)),
+      (0x40, u32le(0x5000_0040)), (0x54, u32le(namePtr)),
+      (0x5C, u16le(8)), (0x5E, u16le(8)),
+      (0x60, [0x44, 0x58, 0x54, 0x31]),
+      (0x88, u32le(0x6000_0000)),
+      (0x100, [0x67, 0x74, 0x61, 0x2E, 0x64, 0x64, 0x73, 0x00]),
+    ], size: 512)
+  }
+
+  static func u16le(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
+
+  static func u32le(_ v: UInt32) -> [UInt8] {
+    [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)]
   }
 
   struct Pixels {

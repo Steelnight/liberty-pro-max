@@ -52,16 +52,19 @@ enum AppIcon {
 
     // The array pointer and count read next, at 0x18 and 0x1C.
     guard system.count >= 0x1E else { throw Failure("\(wtd.lastPathComponent) is damaged.") }
-    guard let array = pointer(u32(system, 0x18)) else {
+    guard let array = pointer(u32(system, 0x18)), !array.graphics else {
       throw Failure("\(wtd.lastPathComponent) has no textures.")
     }
     for i in 0..<Int(u16(system, 0x1C)) {
       // Every offset into system is checked before it indexes: a damaged
       // file throws (the caller keeps the default icon), never traps.
+      // Array, entry and name pointers are system (segment 5) ones; a
+      // graphics-segment offset there is not a system offset.
       guard system.count >= array.offset + 4 * i + 4,
-            let t = pointer(u32(system, array.offset + 4 * i))?.offset,
-            system.count >= t + 0x4C,
-            let namePointer = pointer(u32(system, t + 0x14)) else { continue }
+            let entry = pointer(u32(system, array.offset + 4 * i)), !entry.graphics,
+            system.count >= entry.offset + 0x4C,
+            let namePointer = pointer(u32(system, entry.offset + 0x14)), !namePointer.graphics else { continue }
+      let t = entry.offset
       guard let texName = cString(system, at: namePointer.offset) else { continue }
       guard texName.split(separator: "/").last.map(String.init) == name else { continue }
       let format = String(decoding: system[(t + 0x20)..<(t + 0x24)], as: UTF8.self)
@@ -70,6 +73,9 @@ enum AppIcon {
         throw Failure("\(name) is not a DXT texture.")
       }
       let width = Int(u16(system, t + 0x1C)), height = Int(u16(system, t + 0x1E))
+      // A crafted entry can claim any dimensions: cap the decoded size
+      // (4096x4096 RGBA) instead of allocating whatever it asks for.
+      guard width * height <= 16_777_216 else { throw Failure("\(name) is damaged.") }
       let size = max(1, (width + 3) / 4) * max(1, (height + 3) / 4) * (format == "DXT1" ? 8 : 16)
       guard body.offset + size <= graphics.count else { throw Failure("\(name) is damaged.") }
       return decodeDXT(graphics, start: body.offset, width: width, height: height, format: format)
