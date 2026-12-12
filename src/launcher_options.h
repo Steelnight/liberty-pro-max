@@ -75,6 +75,16 @@ inline std::string CustomRenderScale(NSInteger percent) {
   const NSInteger p = std::clamp(percent, kMetalFXCustomPercent[0], kMetalFXCustomPercent[1]);
   return p == 100 ? "1.00" : "0." + std::to_string(p);
 }
+// Whether the scene is drawn below native and upscaled: a MetalFX
+// anti-aliasing (2 or 4, the only modes ApplyOptions gives a render scale)
+// at a scale under native (a fixed tier 1-3, or the player's own below
+// 100%). What the denoiser's default keys on (ApplyOptions;
+// launcher_mac.mm's initial denoiser state).
+inline bool MetalFXUpscaling(NSInteger aa, NSInteger code, NSInteger customPercent) {
+  if (aa != 2 && aa != 4) return false;
+  if (code >= 1 && code <= 3) return true;
+  return code == kMetalFXCustomScale && customPercent < 100;
+}
 // The sharpening after TAA and MetalFX: 0 off, 1 low, 2 medium, 3 high.
 // (The key keeps its name from when it was TAA's only.)
 NSString* const kTaaSharpeningKey = @"TaaSharpening";
@@ -587,6 +597,14 @@ void ApplyOptions(NSUserDefaults* d, NSInteger frameGenMode = -1) {
   // written, so that with Off a value from the shell does not reach the game.
   static const char* const kRayTracing[] = {"off", "shadows", "reflections"};
   setenv("GTAIV_RT", kRayTracing[RayTracingIndex(d)], 1);
+  // The lit scene's denoiser (GTAIV_RT_DENOISE): at native resolution it
+  // costs about what the upscaler saves, so it stays off there; under
+  // MetalFX upscaling with ray tracing on it is on by default. Only the
+  // unset case is filled: a value from the shell ('1' or '0') wins.
+  if (const char* dn = std::getenv("GTAIV_RT_DENOISE"); (!dn || !*dn) && RayTracingIndex(d) > 0 &&
+      MetalFXUpscaling([d integerForKey:kAntiAliasingKey], [d integerForKey:kMetalFXScaleKey],
+                       [d integerForKey:kMetalFXCustomScaleKey]))
+    setenv("GTAIV_RT_DENOISE", "1", 1);
   setenv("GTAIV_CONTINUE", [d boolForKey:kContinueKey] ? "1" : "0", 1);
   // The game's process reads the system's language itself (main.cpp).
   setenv("GTAIV_SYSTEM_LANGUAGE", [d boolForKey:kSystemLanguageKey] ? "1" : "0", 1);
