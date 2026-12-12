@@ -161,13 +161,20 @@ inline bool SunShadowCascade(const std::vector<uint32_t>& tokens, CascadeRegiste
 }
 // The largest texel (metres) of a cascade whose answer "lit for sure" the
 // renderer takes in place of a ray: casters thinner than about a third of
-// it may miss every texel's centre (a pole's shadow dashed).
-inline constexpr float kCascadeMaxTexel = 0.1f;
+// it may miss every texel's centre (a pole's shadow dashed). Tightened
+// after hybrid (GTAIV_RT_CASCADE_HYBRID=1) left square holes in the sun's
+// shadows where the map and the traced scene disagree: only cascades this
+// fine may now answer lit for sure, and the rays keep the rest. Still off
+// by default (shadows_lights.cpp); the values want a playtest at shadow
+// boundaries before hybrid is trusted again.
+inline constexpr float kCascadeMaxTexel = 0.05f;
 // The least distance along the light (metres) of a caster the renderer
 // lets the cascades call a shadow by alone: a building's, above trees'
 // canopies (whose fine gaps the cascades' texels cannot resolve; the rays
-// keep them).
-inline constexpr float kCascadeShadowGap = 40.0f;
+// keep them). Widened with the texel above, after the same holes: at
+// 40 m a caster of tree size already passed as surely shadow, so only a
+// caster this far along the light is now called shadow without a ray.
+inline constexpr float kCascadeShadowGap = 120.0f;
 
 // Whether `tokens` is a ps_3_0 pixel shader whose CTAB names
 // gShadowZSamplerDir at s15 and GBufferTextureSampler3 at s4.
