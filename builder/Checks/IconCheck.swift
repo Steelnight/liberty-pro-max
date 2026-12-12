@@ -89,6 +89,16 @@ struct IconCheck {
       ("body past graphics", wtd(system: entrySystem(namePtr: 0x5000_0100), graphics: [])),
       ("name in graphics segment",
        wtd(system: entrySystem(namePtr: 0x6000_0100), graphics: [UInt8](repeating: 0, count: 32))),
+      ("entry in graphics segment",
+       wtd(system: entrySystem(namePtr: 0x5000_0100, entryPtr: 0x6000_0040),
+           graphics: [UInt8](repeating: 0, count: 32))),
+      ("array in graphics segment",
+       wtd(system: wtdArraySystem(), graphics: [UInt8](repeating: 0, count: 32))),
+      // 8192x2052 DXT1 with its full 8.4 MB of graphics: only the pixel
+      // cap rejects it (without the cap it would decode).
+      ("dimensions over the cap",
+       wtd(system: entrySystem(namePtr: 0x5000_0100, w: 8192, h: 2052),
+           graphics: [UInt8](repeating: 0, count: 2048 * 513 * 8))),
     ]
     for (name, bytes) in cases {
       let url = dir.appendingPathComponent("\(name).wtd")
@@ -104,13 +114,24 @@ struct IconCheck {
     }
   }
 
-  // A zlib stream of one stored (uncompressed) block, as texture() reads:
-  // header 2 bytes, LEN/NLEN, the payload, then Adler-32 big-endian.
+  // A zlib stream of stored (uncompressed) blocks, as texture() reads:
+  // header 2 bytes, per block LEN/NLEN + payload (the last block marked
+  // final), then Adler-32 big-endian.
   static func zlibStored(_ payload: [UInt8]) -> [UInt8] {
-    var out: [UInt8] = [0x78, 0x9C, 0x01, UInt8(payload.count & 0xFF), UInt8((payload.count >> 8) & 0xFF)]
-    let nlen = ~UInt16(payload.count)
-    out += [UInt8(nlen & 0xFF), UInt8((nlen >> 8) & 0xFF)]
-    out += payload
+    var out: [UInt8] = [0x78, 0x9C]
+    if payload.isEmpty {
+      out += [0x01, 0, 0, 0xFF, 0xFF]
+    } else {
+      var at = 0
+      while at < payload.count {
+        let n = min(65535, payload.count - at)
+        out.append(at + n == payload.count ? 0x01 : 0x00)
+        let len = UInt16(n), nlen = ~len
+        out += [UInt8(len & 0xFF), UInt8((len >> 8) & 0xFF), UInt8(nlen & 0xFF), UInt8((nlen >> 8) & 0xFF)]
+        out += payload[at..<(at + n)]
+        at += n
+      }
+    }
     var a: UInt32 = 1, b: UInt32 = 0
     for byte in payload {
       a = (a + UInt32(byte)) % 65521
@@ -138,12 +159,25 @@ struct IconCheck {
     return s
   }
 
-  // One DXT1 entry at 0x40 named by the string at `namePtr`, 8x8, body at
+  // One DXT1 entry at 0x40 named by the string at `namePtr`, body at
   // graphics offset 0 -- valid except for whatever the caller varies.
-  static func entrySystem(namePtr: UInt32) -> [UInt8] {
+  static func entrySystem(namePtr: UInt32, w: UInt16 = 8, h: UInt16 = 8,
+                          entryPtr: UInt32 = 0x5000_0040) -> [UInt8] {
     system([
       (0x18, u32le(0x5000_0040)), (0x1C, u16le(1)),
-      (0x40, u32le(0x5000_0040)), (0x54, u32le(namePtr)),
+      (0x40, u32le(entryPtr)), (0x54, u32le(namePtr)),
+      (0x5C, u16le(w)), (0x5E, u16le(h)),
+      (0x60, [0x44, 0x58, 0x54, 0x31]),
+      (0x88, u32le(0x6000_0000)),
+      (0x100, [0x67, 0x74, 0x61, 0x2E, 0x64, 0x64, 0x73, 0x00]),
+    ], size: 512)
+  }
+
+  // The same valid entry, but the array pointer itself in segment 6.
+  static func wtdArraySystem() -> [UInt8] {
+    system([
+      (0x18, u32le(0x6000_0040)), (0x1C, u16le(1)),
+      (0x40, u32le(0x5000_0040)), (0x54, u32le(0x5000_0100)),
       (0x5C, u16le(8)), (0x5E, u16le(8)),
       (0x60, [0x44, 0x58, 0x54, 0x31]),
       (0x88, u32le(0x6000_0000)),
