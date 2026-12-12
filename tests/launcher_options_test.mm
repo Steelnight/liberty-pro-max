@@ -206,6 +206,12 @@ void TestMetalFXScales() {
     EXPECT(got && std::strcmp(got, want) == 0);
   }
   for (const MetalFXScaleChoice& c : kMetalFXScales) EXPECT(c.code != kMetalFXCustomScale);
+  // Without MetalFX a stale scale (from the shell or an earlier choice)
+  // must not reach the game.
+  setenv("RECOMP_RENDER_SCALE", "0.85", 1);
+  [d setInteger:1 forKey:kAntiAliasingKey];  // SMAA
+  ApplyOptions(d);
+  EXPECT(std::getenv("RECOMP_RENDER_SCALE") == nullptr);
   [d removePersistentDomainForName:@"launcher_options_test.metalfx"];
 }
 
