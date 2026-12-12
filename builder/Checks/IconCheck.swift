@@ -1,4 +1,5 @@
 // Compare the Swift app icon with tools/make_ios_icon.py --mac on the same game files.
+// With no arguments it only checks that damaged .wtd files throw instead of trapping.
 
 import CoreGraphics
 import Foundation
@@ -9,6 +10,11 @@ struct IconCheck {
   @MainActor
   static func main() async throws {
     let args = CommandLine.arguments
+    if args.count == 1 {
+      try damaged()
+      print("PASS: damaged .wtd files throw instead of trapping")
+      return
+    }
     guard args.count == 3 || args.count == 4 else {
       throw Failure("Pass the game folder, the Python reference folder (out/icons), and optionally where to keep the Swift output.")
     }
@@ -51,6 +57,35 @@ struct IconCheck {
     print("AppIcon.icns: \(try Data(contentsOf: icns).count) bytes")
     guard failures.isEmpty else { throw Failure(failures.joined(separator: "; ")) }
     print("PASS: the Swift icon matches tools/make_ios_icon.py --mac")
+  }
+
+  /// Malformed .wtd files must throw (the caller keeps the default icon),
+  /// never trap: every offset in texture() is checked before it indexes.
+  static func damaged() throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("IconCheck-damaged")
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    let magic: [UInt8] = [0x52, 0x53, 0x43, 0x05]
+    let cases: [(String, [UInt8])] = [
+      ("empty", []),
+      ("13-byte header", magic + [UInt8](repeating: 0, count: 9)),
+      ("header only", magic + [UInt8](repeating: 0, count: 10)),
+      ("no deflate stream", magic + [UInt8](repeating: 0, count: 10) + [0x78, 0x9C]),
+      ("garbage stream", magic + [UInt8](repeating: 0, count: 10) + [0x78, 0x9C, 0xFF, 0xFF, 0xFF, 0xFF]),
+    ]
+    for (name, bytes) in cases {
+      let url = dir.appendingPathComponent("\(name).wtd")
+      try Data(bytes).write(to: url)
+      var threw = false
+      do {
+        _ = try AppIcon.texture(named: "gta.dds", in: url)
+      } catch {
+        threw = true
+      }
+      guard threw else { throw Failure("damaged case \(name): texture() did not throw") }
+      print("ok: \(name) throws")
+    }
   }
 
   struct Pixels {

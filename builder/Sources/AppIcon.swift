@@ -38,7 +38,8 @@ enum AppIcon {
   /// The texture `name` of a .wtd (RSC5 type 8), decoded to RGBA (DXT1, DXT3 or DXT5).
   static func texture(named name: String, in wtd: URL) throws -> Raster {
     let raw = [UInt8](try Data(contentsOf: wtd))
-    guard raw.count > 12, raw[0..<4] == [0x52, 0x53, 0x43, 0x05] else {
+    // 14 bytes at least: the magic and flags read below, then the stream.
+    guard raw.count >= 14, raw[0..<4] == [0x52, 0x53, 0x43, 0x05] else {
       throw Failure("\(wtd.lastPathComponent) is not a GTA IV texture dictionary.")
     }
     let flags = Int(u32(raw, 8))
@@ -49,13 +50,19 @@ enum AppIcon {
     let system = Array(data[..<systemSize])
     let graphics = Array(data[systemSize...])
 
+    // The array pointer and count read next, at 0x18 and 0x1C.
+    guard system.count >= 0x1E else { throw Failure("\(wtd.lastPathComponent) is damaged.") }
     guard let array = pointer(u32(system, 0x18)) else {
       throw Failure("\(wtd.lastPathComponent) has no textures.")
     }
     for i in 0..<Int(u16(system, 0x1C)) {
-      guard let t = pointer(u32(system, array.offset + 4 * i))?.offset,
+      // Every offset into system is checked before it indexes: a damaged
+      // file throws (the caller keeps the default icon), never traps.
+      guard system.count >= array.offset + 4 * i + 4,
+            let t = pointer(u32(system, array.offset + 4 * i))?.offset,
+            system.count >= t + 0x4C,
             let namePointer = pointer(u32(system, t + 0x14)) else { continue }
-      let texName = cString(system, at: namePointer.offset)
+      guard let texName = cString(system, at: namePointer.offset) else { continue }
       guard texName.split(separator: "/").last.map(String.init) == name else { continue }
       let format = String(decoding: system[(t + 0x20)..<(t + 0x24)], as: UTF8.self)
       guard ["DXT1", "DXT3", "DXT5"].contains(format),
@@ -318,6 +325,7 @@ enum AppIcon {
 
   // MARK: - .wtd and DXT
 
+  // Callers bound-check `o` first (texture() above, decodeDXT's size guard).
   private static func u16(_ b: [UInt8], _ o: Int) -> UInt16 {
     UInt16(b[o]) | UInt16(b[o + 1]) << 8
   }
@@ -335,7 +343,8 @@ enum AppIcon {
     }
   }
 
-  private static func cString(_ b: [UInt8], at o: Int) -> String {
+  private static func cString(_ b: [UInt8], at o: Int) -> String? {
+    guard o >= 0, o < b.count else { return nil }
     let end = b[o...].firstIndex(of: 0) ?? b.count
     return String(decoding: b[o..<end], as: UTF8.self)
   }
