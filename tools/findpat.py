@@ -7,6 +7,7 @@
 """
 import struct
 import sys
+from array import array
 
 
 def sections(data):
@@ -77,10 +78,10 @@ def main():
             print(f"{p}: {e}", file=sys.stderr)
             status = 2
             continue
-        count = sum(1 for _ in iter_hits(data, want))
-        sys.stdout.write(f"{p}: {count} match(es):")
+        hits = array("I", iter_hits(data, want))
+        sys.stdout.write(f"{p}: {len(hits)} match(es):")
         chunk = []
-        for h in iter_hits(data, want):
+        for h in hits:
             chunk.append(f"{h:08X}")
             if len(chunk) >= 1024:
                 sys.stdout.write(" " + " ".join(chunk))

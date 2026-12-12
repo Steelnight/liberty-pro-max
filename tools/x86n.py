@@ -279,7 +279,7 @@ class Walk:
         # One dword of an SSE memory source at byte offset d.
         return self.frame_load((e[0], e[1] + d), 'uint32_t', 4) if k == 'frame' else f'Rd<uint32_t>({e} + {d}u)'
 
-    def frame_load(self, key, ty, n):
+    def frame_load(self, key, ty, n, a=0):
         # A frame slot read as ty (n bytes): bytes stored anywhere in this
         # function come from Fr, the rest from the guest stack the entry had.
         # A narrower store must not turn the rest of a wider load into
@@ -292,6 +292,8 @@ class Walk:
             return f'FrRd<{ty}>(Fr, {self.fidx(key)})'
         if all((key[0], key[1] + d) not in self.fw_all for d in range(n)):
             return f'Rd<{ty}>({self.fguest(key)})'
+        if ty != 'uint32_t':
+            fail(a, f'partial frame load as {ty}')
         parts = []
         for d in range(n):
             src = (f'FrRd<uint8_t>(Fr, {self.fidx(key) + d})'
@@ -315,7 +317,7 @@ class Walk:
         if msz not in TY:
             fail(a, f'{msz}-byte integer access')
         if k == 'frame':
-            return f'uint32_t({self.frame_load(e, TY[msz], msz)})'
+            return f'uint32_t({self.frame_load(e, TY[msz], msz, a)})'
         return f'uint32_t(Rd<{TY[msz]}>({e}))'
 
     def gp_dest(self, a, op, direct=False):

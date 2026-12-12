@@ -189,6 +189,12 @@ PARTIAL_BYTE_STORE_LOAD = """\
   40100e: ret
 """
 
+PARTIAL_BYTE_STORE_WORD_LOAD = """\
+  401000: mov byte ptr [esp - 8], 0x1
+  401007: mov ax, word ptr [esp - 8]
+  40100e: ret
+"""
+
 UNWRITTEN_DWORD_LOAD = """\
   401000: mov eax, dword ptr [esp - 8]
   401007: ret
@@ -500,6 +506,13 @@ class FrameLoadTest(unittest.TestCase):
         self.assertIn("FrRd<uint8_t>(Fr,", out)
         self.assertIn("Rd<uint8_t>(uint32_t(fbE + 0xfffffff8u) + 1u)", out)
         self.assertNotIn("FrRd<uint32_t>", out)
+
+    def test_partial_word_load_refused(self):
+        # The merge below is typed uint32_t regardless: refusing a
+        # narrower partial load beats emitting it under the wrong type.
+        r = run_lift(PARTIAL_BYTE_STORE_WORD_LOAD)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("partial frame load as uint16_t", r.stderr)
 
     def test_unwritten_load_reads_guest_stack(self):
         out = lift(UNWRITTEN_DWORD_LOAD)
