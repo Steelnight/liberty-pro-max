@@ -116,9 +116,10 @@ void TrainPlaces() {
   static std::vector<float> places;
   static rl::TrainScanThrottle throttle;
   const uint32_t pool = Rd32(kVehiclePool);
-  uint32_t cars = 0, count = 0, stride = 0;
+  uint32_t cars = 0, flags = 0, count = 0, stride = 0;
   if (pool) {
     cars = Rd32(pool);
+    flags = Rd32(pool + 4);
     count = Rd32(pool + 8);
     stride = Rd32(pool + 0xC);
   }
@@ -127,10 +128,9 @@ void TrainPlaces() {
   // vendor copies the places on each SetRtPlainPlaces call, which stays
   // every frame here, cached or fresh, so the places never outlive their
   // frame's call.
-  if (throttle.Due(pool, cars, count, stride)) {
+  if (throttle.Due(pool, cars, flags, count, stride)) {
     places.clear();
     if (pool) {
-      const uint32_t flags = Rd32(pool + 4);
       const uint32_t n = count < 4096 ? count : 4096;
       for (uint32_t i = 0; i < n && cars && flags; i++) {
         if (Rd8(flags + i) & 0x80) continue;
