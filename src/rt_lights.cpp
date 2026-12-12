@@ -114,24 +114,38 @@ float ReadF32(uint32_t va) {
 }
 void TrainPlaces() {
   static std::vector<float> places;
-  places.clear();
+  static rl::TrainScanThrottle throttle;
   const uint32_t pool = Rd32(kVehiclePool);
+  uint32_t cars = 0, count = 0, stride = 0;
   if (pool) {
-    const uint32_t cars = Rd32(pool), flags = Rd32(pool + 4), count = Rd32(pool + 8), stride = Rd32(pool + 0xC);
-    const uint32_t n = count < 4096 ? count : 4096;
-    for (uint32_t i = 0; i < n && cars && flags; i++) {
-      if (Rd8(flags + i) & 0x80) continue;
-      // The pool's stride taken as it comes would wrap cars + i*stride to
-      // any guest address (and stride 0 would repeat car 0): the checked
-      // address keeps the type word in guest space, and no later car can
-      // fit once one is past it (stride > 0 there).
-      uint32_t car;
-      if (!rl::TrainCarAddress(cars, i, stride, &car)) break;
-      if (Rd32(car + 0x1354) != 3) continue;
-      const uint32_t matrix = Rd32(car + 0x20);
-      uint32_t at;
-      if (!rl::PlaceAddress(matrix, car, &at)) continue;
-      places.insert(places.end(), {ReadF32(at), ReadF32(at + 4), ReadF32(at + 8), 13.0f, 4.0f});
+    cars = Rd32(pool);
+    count = Rd32(pool + 8);
+    stride = Rd32(pool + 0xC);
+  }
+  // Rescan only on a pool identity change or every 8th call (rt_lights.h
+  // TrainScanThrottle); between rescans the cached places stand. The
+  // vendor copies the places on each SetRtPlainPlaces call, which stays
+  // every frame here, cached or fresh, so the places never outlive their
+  // frame's call.
+  if (throttle.Due(pool, cars, count, stride)) {
+    places.clear();
+    if (pool) {
+      const uint32_t flags = Rd32(pool + 4);
+      const uint32_t n = count < 4096 ? count : 4096;
+      for (uint32_t i = 0; i < n && cars && flags; i++) {
+        if (Rd8(flags + i) & 0x80) continue;
+        // The pool's stride taken as it comes would wrap cars + i*stride to
+        // any guest address (and stride 0 would repeat car 0): the checked
+        // address keeps the type word in guest space, and no later car can
+        // fit once one is past it (stride > 0 there).
+        uint32_t car;
+        if (!rl::TrainCarAddress(cars, i, stride, &car)) break;
+        if (Rd32(car + 0x1354) != 3) continue;
+        const uint32_t matrix = Rd32(car + 0x20);
+        uint32_t at;
+        if (!rl::PlaceAddress(matrix, car, &at)) continue;
+        places.insert(places.end(), {ReadF32(at), ReadF32(at + 4), ReadF32(at + 8), 13.0f, 4.0f});
+      }
     }
   }
   recomp::gfx::SetRtPlainPlaces(places.data(), places.size() / 5);
