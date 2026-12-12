@@ -80,6 +80,7 @@ void Ctab(Tokens* out, const std::vector<std::pair<const char*, std::pair<int, i
 
 struct Synth {
   bool use_s7 = false, twice = false, other_mad = false, depth_temp = false, no_normals = false, vertex = false;
+  int high_temp = -1;  // uses this temp (so temps = it + 1) before anything else
 };
 
 Tokens Synthetic(const Synth& o) {
@@ -96,6 +97,7 @@ Tokens Synthetic(const Synth& o) {
       0x0200001Fu, 0x90000000u, 0xA00F0804u,  // dcl_2d s4
   };
   t.insert(t.end(), std::begin(dcls), std::end(dcls));
+  if (o.high_temp >= 0) t.insert(t.end(), {0x02000001u, 0x800F0000u | uint32_t(o.high_temp), 0xA0E40025u});  // mov rN, c37
   if (o.use_s7) t.insert(t.end(), {0x0200001Fu, 0x90000000u, 0xA00F0807u});
   if (o.depth_temp) t.insert(t.end(), {0x02000001u, 0x80030003u, 0x90E40000u});  // mov r3.xy, v0
   t.insert(t.end(),
@@ -138,6 +140,25 @@ void SyntheticChecks() {
   recomp::hlsl::Program prog;
   std::string err;
   Check(recomp::hlsl::TranslateBytecode(t.data(), t.size(), &prog, &err), "synthetic: the patched shader translates");
+  // The temp the patch takes is the first unused one: at the top of the
+  // register file the patched shader uses one more than the original, and
+  // the check must still take it (r29 and r30 used: T = r30 and r31); with
+  // none left (r31) the patch leaves it alone.
+  for (int n : {29, 30}) {
+    Tokens h = Synthetic({.high_temp = n});
+    const Tokens h0 = h;
+    recomp::gfx::RayOcclusion ho;
+    const bool hp = go::PatchOcclusionLookup(h);
+    Check(hp && go::IsPatchedOcclusionShader(h) && go::OcclusionConsumer(h, &ho) && !go::IsPatchedOcclusionShader(h0) &&
+              !go::PatchOcclusionLookup(h),
+          (std::string("synthetic, r") + std::to_string(n) + " used: patched with the next temp, still taken by the "
+                                                           "check, not patched twice").c_str());
+  }
+  {
+    Tokens f = Synthetic({.high_temp = 31});
+    const Tokens f0 = f;
+    Check(!go::PatchOcclusionLookup(f) && f == f0, "synthetic, r31 used: no temp left, left alone");
+  }
   for (auto [s, what] : std::initializer_list<std::pair<Synth, const char*>>{
            {{.use_s7 = true}, "s7 used"},
            {{.twice = true}, "the anchor twice"},

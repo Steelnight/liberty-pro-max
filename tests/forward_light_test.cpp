@@ -163,6 +163,10 @@ void SyntheticChecks() {
   const bool ok = fl::PatchForwardLights(p) && Rays(p) == 4 && fl::HasForwardLightRays(p) &&
                   !fl::HasForwardLightRays(a) && Translates(p, &calls) && calls == 4;
   Check(ok, "synthetic: patched, four rays, taken by the consumer, translated to four calls");
+  // A second pass would add four more rays a set: refused, nothing changed.
+  Tokens twice = p;
+  const Tokens once = p;
+  Check(!fl::PatchForwardLights(twice) && twice == once, "synthetic: not patched twice");
   recomp::gfx::RayForwardShadow s;
   Check(!fl::ForwardLightsConsumer(a, &s), "synthetic: the vanilla shader is not the consumer's");
   bool left = true;

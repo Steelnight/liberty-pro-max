@@ -150,7 +150,10 @@ inline bool Find(const std::vector<uint32_t>& t, Anchor* a) {
     }
   }
   a->temp = temps;
-  return found == 1 && coord && a->last_dcl && temps + 1 < 32 && a->last_dcl <= a->after_mad;
+  // The patched shader uses one temp more than the original (T): the check
+  // must take it too, so it allows temps == 32. The patch itself refuses a
+  // shader with no temp left (PatchOcclusionLookup: a.temp > 31).
+  return found == 1 && coord && a->last_dcl && temps <= 32 && a->last_dcl <= a->after_mad;
 }
 
 }  // namespace detail
@@ -168,7 +171,7 @@ inline bool Find(const std::vector<uint32_t>& t, Anchor* a) {
 inline bool PatchOcclusionLookup(std::vector<uint32_t>& t, bool bounce = false) {
   using namespace detail;
   Anchor a;
-  if (!Find(t, &a) || a.reads || a.dcls) return false;
+  if (!Find(t, &a) || a.reads || a.dcls || a.temp > 31) return false;
   const uint32_t T = a.temp;
   uint32_t swizzle = 0, channel = 0;
   for (uint32_t c = 0; c < 4; c++) {

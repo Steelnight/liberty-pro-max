@@ -39,10 +39,12 @@ inline void Natural(Line* l) {
 
 inline void Cool(Line* l) {
   static constexpr float kScale[3] = {0.90f, 1.00f, 1.12f};
-  const float mean = float(l->cc[0] + l->cc[1] + l->cc[2]) / 3.0f;
+  // In float: the columns are any int a modded timecyc.dat holds (the sum
+  // of three int32s can overflow), and the result is a colour 0-255.
+  const float mean = (float(l->cc[0]) + float(l->cc[1]) + float(l->cc[2])) / 3.0f;
   for (int k = 0; k < 3; k++) {
-    const int32_t c = int32_t(mean * kScale[k] + 0.5f);
-    l->cc[k] = c > 255 ? 255 : c;
+    const float v = mean * kScale[k] + 0.5f;
+    l->cc[k] = v <= 0.0f ? 0 : v >= 255.0f ? 255 : int32_t(v);
   }
 }
 

@@ -21,6 +21,7 @@
 // The helper builds the same frame and scratch on its own guest stack, so
 // it helps only with room for them (workers' 64 KB stacks do not).
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <initializer_list>
@@ -95,7 +96,9 @@ void HelpWithJobs(Ctx& c) {
   if (!HelpOn()) return;
   const uint32_t count = Rd32(c.esp + 4), jobs = Rd32(c.esp + 8);
   if (count == 0) return;
-  const uint32_t pools = Rd32(kPoolCount);
+  // At most 8 pools, as perf.cpp takes it: the pointer array is that long,
+  // and a torn count would point the loop at the globals after it.
+  const uint32_t pools = std::min<uint32_t>(Rd32(kPoolCount), 8);
   Thread* t = CurrentThread();
   if (!t || pools == 0) return;
   for (bool took = true; took;) {

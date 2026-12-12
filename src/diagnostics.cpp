@@ -20,7 +20,9 @@ namespace {
 int AllocLog() {
   static const int v = [] {
     const char* e = Env("ALLOC_LOG");
-    return e ? *e - '0' : 0;
+    // A digit only, up to 2: a typo ("foo") must not read as a large level and
+    // put the tally's lock and map on every allocation.
+    return e && *e >= '0' && *e <= '9' ? std::min(*e - '0', 2) : 0;
   }();
   return v;
 }

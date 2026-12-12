@@ -290,6 +290,14 @@ inline bool PatchSet(std::vector<uint32_t>& tokens, const Set& set, int* why = n
 // tokens untouched, if no set is in that shape.
 inline bool PatchForwardLights(std::vector<uint32_t>& tokens, bool half = false) {
   if (tokens.size() < 2 || tokens[0] != 0xFFFF0300u) return false;
+  // Already patched: a second pass would find the same dp4s and add four more
+  // rays a set (every other patch refuses its own output too).
+  {
+    std::vector<detail::Ins> is;
+    if (detail::Parse(tokens, &is))
+      for (const detail::Ins& in : is)
+        if (detail::IsLightRay(tokens, in)) return false;
+  }
   bool any = false;
   for (const detail::Set& set : detail::kSets) any = detail::PatchSet(tokens, set, nullptr, half) || any;
   return any;

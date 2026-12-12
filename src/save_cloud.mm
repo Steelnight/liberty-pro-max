@@ -141,20 +141,25 @@ void Fetch(NSString* file) {
 #endif
 }
 
-void Backup(NSString* cloud, NSString* path, NSString* rel, NSString* side) {
+// Keeps `path` (the loser of a replacement) under Backups. The run's stamp is
+// one folder for the session, so a save replaced twice in it gets a numbered
+// folder the second time: nothing is ever removed (as the header promises).
+bool Backup(NSString* cloud, NSString* path, NSString* rel, NSString* side) {
   static NSString* stamp = [] {
     NSDateFormatter* f = [NSDateFormatter new];
     f.dateFormat = @"yyyy-MM-dd HH-mm-ss";
     return [f stringFromDate:NSDate.date];
   }();
-  NSString* dest = [[[cloud stringByAppendingPathComponent:@"Backups"]
-      stringByAppendingPathComponent:[NSString stringWithFormat:@"%@ %@ (%@)", stamp, DeviceName(), side]]
-      stringByAppendingPathComponent:rel];
   NSFileManager* fm = NSFileManager.defaultManager;
+  NSString* base = [[cloud stringByAppendingPathComponent:@"Backups"]
+      stringByAppendingPathComponent:[NSString stringWithFormat:@"%@ %@ (%@)", stamp, DeviceName(), side]];
+  NSString* folder = base;
+  for (uint32_t n = 2; [fm fileExistsAtPath:[folder stringByAppendingPathComponent:rel]]; n++)
+    folder = [base stringByAppendingFormat:@" %u", n];
+  NSString* dest = [folder stringByAppendingPathComponent:rel];
   [fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil
                       error:nil];
-  [fm removeItemAtPath:dest error:nil];
-  [fm copyItemAtPath:path toPath:dest error:nil];
+  return [fm copyItemAtPath:path toPath:dest error:nil];
 }
 
 // Copies `from` over `to` through a temporary file next to it.
@@ -248,15 +253,25 @@ void Round(bool down, bool up) {
       // not downloaded yet) is not sent over: it is left for the next round.
       const bool waiting = [arriving containsObject:rel] || claimed > lt + 1;
       if (down && meta && ct > lt + 1) {
-        if (haveLocal) Backup(cloud, lp, rel, @"replaced here");
+        // No backup, no replacement: the local save would be the only copy.
+        if (haveLocal && !Backup(cloud, lp, rel, @"replaced here")) {
+          Say([NSString stringWithFormat:@"%@: could not back up the local copy, not replaced", rel]);
+          continue;
+        }
         if (Replace(cp, lp)) {
           [fm setAttributes:@{NSFileModificationDate : [NSDate dateWithTimeIntervalSince1970:ct]} ofItemAtPath:lp
                       error:nil];
           Say([NSString stringWithFormat:@"%@ from iCloud (%@)", rel, meta[@"device"]]);
         }
       } else if (up && haveLocal && settled && !waiting && lt > ct + 1) {
-        if (meta) Backup(cloud, cp, rel, @"replaced in iCloud");
-        else if ([fm fileExistsAtPath:canonicalCopy]) Backup(cloud, canonicalCopy, rel, @"replaced in iCloud");
+        bool backed = true;
+        if (meta) backed = Backup(cloud, cp, rel, @"replaced in iCloud");
+        else if ([fm fileExistsAtPath:canonicalCopy])
+          backed = Backup(cloud, canonicalCopy, rel, @"replaced in iCloud");
+        if (!backed) {
+          Say([NSString stringWithFormat:@"%@: could not back up the iCloud copy, not replaced", rel]);
+          continue;
+        }
         NSDictionary* m = @{@"time" : @(lt), @"sha256" : Sha256(lp) ?: @"", @"device" : DeviceName()};
         if (Replace(lp, canonicalCopy)) {
           // The save's own time on the copy as well: when two devices send

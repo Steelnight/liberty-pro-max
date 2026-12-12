@@ -36,6 +36,7 @@
 #include <numbers>
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace gtaiv::achievements {
 
@@ -124,7 +125,7 @@ const Def kCatalog[] = {
 constexpr int kCount = int(std::size(kCatalog));
 
 const Def* Lookup(uint32_t id) {
-  if (id == 0 || int(id) > kCount) return nullptr;
+  if (id == 0 || id > uint32_t(kCount)) return nullptr;  // (not int(id): ids over INT_MAX would wrap)
   const Def& row = kCatalog[id - 1];
   return row.id == id ? &row : nullptr;
 }
@@ -145,32 +146,51 @@ void MakeDirs(const std::string& dir) {
   mkdir(dir.c_str(), 0755);
 }
 
-std::string ReadAll(const std::string& path) {
+// A store bigger than this is not one of ours (65 rows are a few KB; an
+// accumulation of unknown ids, ~230k): read no further, so a corrupt or
+// hostile file cannot take the memory its size says.
+constexpr size_t kMaxStoreBytes = 16u << 20;
+
+std::string ReadAll(const std::string& path, bool* too_big = nullptr) {
+  if (too_big) *too_big = false;
   FILE* f = std::fopen(path.c_str(), "rb");
   if (!f) return {};
   std::string out;
   char buf[4096];
-  while (size_t n = std::fread(buf, 1, sizeof buf, f)) out.append(buf, n);
+  while (out.size() <= kMaxStoreBytes)
+    if (size_t n = std::fread(buf, 1, std::min(sizeof buf, kMaxStoreBytes + 1 - out.size()), f))
+      out.append(buf, n);
+    else
+      break;
   std::fclose(f);
+  if (out.size() > kMaxStoreBytes) {
+    out.resize(kMaxStoreBytes);
+    if (too_big) *too_big = true;
+  }
   return out;
 }
 
 bool WriteAtomic(const std::string& path, const std::string& body) {
   MakeDirs(ParentDir(path));
-  const std::string tmp = path + ".tmp";
-  FILE* f = std::fopen(tmp.c_str(), "wb");
-  if (!f) return false;
-  const size_t n = std::fwrite(body.data(), 1, body.size(), f);
-  const int closed = std::fclose(f);
-  if (closed != 0 || n != body.size()) {
-    std::remove(tmp.c_str());
-    return false;
+  // A temp name of its own (mkstemp: O_EXCL, never a symlink followed - two
+  // writers, the launcher's reset and the game's unlock, do not share it),
+  // flushed to the disk before the rename, so a power loss keeps the old
+  // file or the new one, not an empty one.
+  std::string tmp = path + ".tmpXXXXXX";
+  const int fd = mkstemp(tmp.data());
+  if (fd < 0) return false;
+  bool ok = false;
+  if (FILE* f = fdopen(fd, "wb")) {
+    const size_t n = std::fwrite(body.data(), 1, body.size(), f);
+    const bool flushed = std::fflush(f) == 0 && fsync(fileno(f)) == 0;
+    const bool closed = std::fclose(f) == 0;
+    ok = n == body.size() && flushed && closed;
+  } else {
+    close(fd);
   }
-  if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-    std::remove(tmp.c_str());
-    return false;
-  }
-  return true;
+  if (ok && std::rename(tmp.c_str(), path.c_str()) == 0) return true;
+  std::remove(tmp.c_str());
+  return false;
 }
 
 std::string FormatUnix(int64_t unix_sec) {
@@ -184,12 +204,19 @@ std::string FormatUnix(int64_t unix_sec) {
   return buf;
 }
 
+// The exact form FormatUnix writes: YYYY-MM-DDTHH:MM:SSZ, a whole string,
+// every field in range. timegm normalises an impossible date (month 13, the
+// 31st of February), so the date is read back and must be the same.
 bool ParseUnix(const std::string& text, int64_t* out) {
-  int year, month, day, hour, minute, second;
+  int year, month, day, hour, minute, second, used = -1;
   char zone = 0;
-  if (std::sscanf(text.c_str(), "%d-%d-%dT%d:%d:%d%c", &year, &month, &day, &hour, &minute, &second, &zone) < 6)
+  if (std::sscanf(text.c_str(), "%d-%d-%dT%d:%d:%d%c%n", &year, &month, &day, &hour, &minute, &second, &zone,
+                  &used) != 7 ||
+      zone != 'Z' || used != int(text.size()))
     return false;
-  if (zone != 0 && zone != 'Z') return false;
+  if (year < 1970 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 ||
+      minute < 0 || minute > 59 || second < 0 || second > 59)
+    return false;
   std::tm tm{};
   tm.tm_year = year - 1900;
   tm.tm_mon = month - 1;
@@ -197,8 +224,15 @@ bool ParseUnix(const std::string& text, int64_t* out) {
   tm.tm_hour = hour;
   tm.tm_min = minute;
   tm.tm_sec = second;
+  // timegm may normalise tm itself: keep what was given to compare.
+  const int was_mon = tm.tm_mon, was_mday = tm.tm_mday, was_hour = tm.tm_hour, was_min = tm.tm_min,
+            was_sec = tm.tm_sec;
   const std::time_t t = timegm(&tm);
-  if (t == static_cast<std::time_t>(-1) && year > 1971) return false;
+  std::tm back{};
+  if (t == static_cast<std::time_t>(-1) || !gmtime_r(&t, &back) || back.tm_year != year - 1900 ||
+      back.tm_mon != was_mon || back.tm_mday != was_mday || back.tm_hour != was_hour || back.tm_min != was_min ||
+      back.tm_sec != was_sec)
+    return false;
   *out = static_cast<int64_t>(t);
   return true;
 }
@@ -267,12 +301,18 @@ struct Json {
     std::string ignored;
     return TakeString(&ignored);
   }
-  bool SkipValue();
+  bool SkipValue(int depth = 0);
 };
 
-bool Json::SkipValue() {
+// The depth a value may nest to: this file's own shape takes 3, and a file
+// is the player's (or a mod's) - one of hundreds of thousands of brackets
+// would exhaust the stack, not fail the parse.
+constexpr int kMaxJsonDepth = 32;
+
+bool Json::SkipValue(int depth) {
   Ws();
   if (i >= s.size()) return false;
+  if (depth > kMaxJsonDepth) return false;
   const char ch = s[i];
   if (ch == '"') return SkipString();
   if (ch == '-' || (ch >= '0' && ch <= '9')) {
@@ -286,7 +326,7 @@ bool Json::SkipValue() {
   if (ch == '[') {
     i++;
     if (See(']')) return Eat(']');
-    while (SkipValue()) {
+    while (SkipValue(depth + 1)) {
       if (Eat(']')) return true;
       if (!Eat(',')) return false;
     }
@@ -297,7 +337,7 @@ bool Json::SkipValue() {
     if (See('}')) return Eat('}');
     while (true) {
       std::string key;
-      if (!TakeString(&key) || !Eat(':') || !SkipValue()) return false;
+      if (!TakeString(&key) || !Eat(':') || !SkipValue(depth + 1)) return false;
       if (Eat('}')) return true;
       if (!Eat(',')) return false;
     }
@@ -765,10 +805,11 @@ ToastCopy CopyFor(Style style, int points, const std::string& name, const std::s
 Store Store::Load(const std::string& path) {
   Store store;
   store.path = path;
-  const std::string text = ReadAll(path);
-  if (text.empty()) return store;
+  bool too_big = false;
+  const std::string text = ReadAll(path, &too_big);
+  if (text.empty() && !too_big) return store;
   std::vector<Unlock> rows;
-  if (!ParseUnlocks(text, &rows)) {
+  if (too_big || !ParseUnlocks(text, &rows)) {
     const std::string bak = path + ".bak";
     if (std::rename(path.c_str(), bak.c_str()) != 0) {
       store.save_blocked = true;

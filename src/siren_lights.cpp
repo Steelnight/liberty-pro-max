@@ -189,8 +189,12 @@ void f_00A2E5F0(Ctx& c) {
     made++;
   }
   t_count = 0;
+  // A flashing bulb is this light's: the next light of the same siren starts
+  // over (a turning-bulb-only one is not made to draw the game's light too).
+  const bool flashing = t_flashing;
+  t_flashing = false;
   c.esp = frame;
-  if (made == 0 || t_flashing) {
+  if (made == 0 || flashing) {
     // No turning bulb made a light, or some bulbs only flash: the game's light.
     f_00A2E5F0_lifted(c);
     return;

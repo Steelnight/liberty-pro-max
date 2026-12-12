@@ -298,6 +298,12 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
     target_compile_options(gtaiv_launcher_mobile_options_test PRIVATE -fobjc-arc -std=c++20)
     target_link_libraries(gtaiv_launcher_mobile_options_test PRIVATE "-framework Foundation")
     add_test(NAME launcher_mobile_options COMMAND gtaiv_launcher_mobile_options_test)
+    # save_cloud.mm's backups (it needs no iCloud for those).
+    add_executable(gtaiv_save_cloud_test tests/save_cloud_test.mm)
+    target_include_directories(gtaiv_save_cloud_test PRIVATE src)
+    target_compile_options(gtaiv_save_cloud_test PRIVATE -fobjc-arc)
+    target_link_libraries(gtaiv_save_cloud_test PRIVATE "-framework Foundation")
+    add_test(NAME save_cloud COMMAND gtaiv_save_cloud_test)
   endif()
 endif()
 

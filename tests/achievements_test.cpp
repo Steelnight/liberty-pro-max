@@ -10,6 +10,8 @@
 #include <fstream>
 #include <string>
 
+#include <unistd.h>
+
 namespace {
 
 int g_failures = 0;
@@ -55,6 +57,10 @@ int main() {
   EXPECT(tbogt_points == 250);
   EXPECT(Find(0) == nullptr);
   EXPECT(Find(66) == nullptr);
+  // Ids the game (or a mod) could write, past the table: the catalog is
+  // indexed by id, so none may wrap into it (ids over INT_MAX).
+  EXPECT(Find(0x80000000u) == nullptr);
+  EXPECT(Find(0xFFFFFFFFu) == nullptr);
   EXPECT(Find(1) && std::strcmp(Find(1)->name, "Off The Boat") == 0);
   EXPECT(Find(51) && std::strcmp(Find(51)->name, "TLAD: One Percenter") == 0);
   EXPECT(Find(65) && std::strcmp(Find(65)->name, "TBoGT: Gold Star") == 0);
@@ -144,6 +150,67 @@ int main() {
   clearing.Clear();
   EXPECT(clearing.Save());
   EXPECT(Store::Load(path).unlocks().empty());
+
+  // A value nested far deeper than any file this writes is refused (not
+  // parsed to a stack overflow) and kept aside as unreadable.
+  {
+    const std::string deep = dir + "/deep.json";
+    const std::string text = "{\"note\": " + std::string(1'000'000, '[') + std::string(1'000'000, ']') + "}";
+    {
+      std::ofstream out(deep);
+      out << text;
+    }
+    const Store s = Store::Load(deep);
+    EXPECT(s.unlocks().empty());
+    EXPECT(Read(deep + ".bak") == text);
+  }
+
+  // Unlock times: only the exact form the writer emits is taken. A date it
+  // would have normalised, trailing junk, a missing zone or a year before
+  // 1970 makes the file unreadable (kept aside), a leap day is fine.
+  {
+    const std::string dates = dir + "/dates.json";
+    auto load = [&](const char* when) {
+      { std::ofstream out(dates); out << "{\"unlocks\": [{\"id\": 1, \"unlocked_at\": \"" << when << "\"}]}"; }
+      const Store s = Store::Load(dates);
+      const bool ok = !s.unlocks().empty();
+      std::remove((dates + ".bak").c_str());
+      std::remove(dates.c_str());
+      return ok;
+    };
+    EXPECT(load("2024-02-29T12:34:56Z"));
+    for (const char* bad : {"2023-13-01T00:00:00Z", "2023-02-31T00:00:00Z", "2023-11-14T24:00:00Z",
+                            "2023-11-14T00:00:00Zjunk", "2023-11-14T00:00:00", "1969-12-31T23:59:59Z"})
+      EXPECT(!load(bad));
+  }
+
+  // A file far bigger than any store: read up to the cap only, refused.
+  {
+    const std::string big = dir + "/big.json";
+    {
+      std::ofstream out(big);
+      out << "{\"note\": \"" << std::string((16u << 20) + 1000, 'A') << "\", \"unlocks\": []}";
+    }
+    const Store s = Store::Load(big);
+    EXPECT(s.unlocks().empty());
+    EXPECT(!Read(big + ".bak").empty());
+    std::remove((big + ".bak").c_str());
+  }
+
+  // The temp file's name is the writer's own (mkstemp), not a fixed one a
+  // symlink could point elsewhere: a planted link is not followed, and the
+  // file it names keeps its bytes.
+  {
+    const std::string victim = dir + "/victim.txt", link_path = dir + "/link-test.json";
+    { std::ofstream out(victim, std::ios::binary); out << "keep"; }
+    EXPECT(::symlink(victim.c_str(), (link_path + ".tmp").c_str()) == 0);
+    Store s = Store::Load(link_path);
+    EXPECT(s.Add(1234, 1'700'000'300));
+    EXPECT(s.Save());
+    EXPECT(Read(victim) == "keep");
+    std::remove((link_path + ".tmp").c_str());
+    std::remove(link_path.c_str());
+  }
 
   std::vector<Row> with_unknown = Rows(Store::Load(path));
   {

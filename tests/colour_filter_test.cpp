@@ -31,6 +31,13 @@ bool Cool() {
   cf::Line b{{240, 240, 240}, {}, {}};
   cf::Cool(&b);
   ok = ok && b.cc[0] == 216 && b.cc[1] == 240 && b.cc[2] == 255;
+  // A modded file's values: every channel kept in 0-255, no int overflow.
+  cf::Line n{{-100, -100, -100}, {}, {}};
+  cf::Cool(&n);
+  ok = ok && n.cc[0] == 0 && n.cc[1] == 0 && n.cc[2] == 0;
+  cf::Line h{{2147483647, 2147483647, 2147483647}, {}, {}};
+  cf::Cool(&h);
+  ok = ok && h.cc[0] == 255 && h.cc[1] == 255 && h.cc[2] == 255;
   std::printf("%s cool: the cast out, red down and blue up, the rest the game's\n", ok ? "ok" : "FAIL");
   return ok;
 }

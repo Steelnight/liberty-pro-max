@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <iterator>
 
 #include "hook_util.h"
 #include "option.h"
@@ -63,12 +64,14 @@ gaddr Handler(Ctx& c, Command command) {
     uint32_t hash;
     gaddr handler;
   };
-  static Known known[16];
+  // Read() uses 18 commands: room for them all (a full cache would look up
+  // the last ones every frame).
+  static Known known[32];
   static int count = 0;
   for (int i = 0; i < count; i++)
     if (known[i].hash == command) return known[i].handler;
   const gaddr handler = natives::Find(c, command);
-  if (handler && count < 16) known[count++] = {command, handler};
+  if (handler && count < int(std::size(known))) known[count++] = {command, handler};
   return handler;
 }
 
