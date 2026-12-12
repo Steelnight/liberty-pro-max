@@ -124,18 +124,10 @@ if(TARGET gtaiv_lifted)
     # Its icon is out/icons/AppIcon.icns when that has been made
     # (tools/make_ios_icon.py --mac, from the player's game files).
     set_property(TARGET gtaiv APPEND PROPERTY BUILD_RPATH "@executable_path/../Frameworks")
-    # GTAIV_APP_NAME and GTAIV_BUNDLE_ID: another app beside the usual one
-    # (a test build kept apart from the installed game: its own settings,
-    # the same saves).
-    set(GTAIV_APP_NAME "Liberty Pro Max" CACHE STRING "The Mac app's name")
-    set(GTAIV_BUNDLE_ID "io.github.awis13.liberty-pro-max" CACHE STRING "The Mac app's bundle identifier")
-    set(app "${CMAKE_BINARY_DIR}/${GTAIV_APP_NAME}.app")
+    set(app "${CMAKE_BINARY_DIR}/Liberty Pro Max.app")
     add_custom_command(TARGET gtaiv POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E make_directory "${app}/Contents/MacOS" "${app}/Contents/Frameworks"
-      COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist"
-              "${app}/Contents/Info.plist"
-      COMMAND /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${GTAIV_BUNDLE_ID}"
-              -c "Set :CFBundleName ${GTAIV_APP_NAME}" -c "Set :CFBundleDisplayName ${GTAIV_APP_NAME}"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist"
               "${app}/Contents/Info.plist"
       # (Removed first: a running copy keeps its file.)
       COMMAND ${CMAKE_COMMAND} -E rm -f "${app}/Contents/MacOS/gtaiv"

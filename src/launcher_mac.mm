@@ -89,7 +89,9 @@ extern "C" void GtaivSyncSaves(const char* when);  // save_sync_mac.mm
 // Runs the game: this executable again, with the options in its
 // environment. Returns only if that failed.
 void Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
-  ApplyOptions(d);
+  // The mode in force, not merely the stored one: on a machine without
+  // frame generation a stored on must not reach the game.
+  ApplyOptions(d, recomp::gfx::FrameGenSupportedHere() ? [d integerForKey:kFrameGenKey] : 0);
   ApplyLauncherLanguage(d);
   ApplyBloomOwner(d);
   // The newest saves from the player's iPad and Apple TV first.
@@ -1043,10 +1045,10 @@ static NSString* DefaultPlayerName() {
   Store(d, kOverNotchKey, @(self.overNotch.state == NSControlStateValueOn));
   Store(d, kVsyncKey, @(self.vsync.indexOfSelectedItem));
   Store(d, kFrameLimitKey, @(self.frameLimit.indexOfSelectedItem));
-  if (self.frameGen.enabled) {
-    Store(d, kFrameGenKey, @(self.frameGen.indexOfSelectedItem));
-    Store(d, kFrameGenLowLatencyKey, @(self.frameGenLowLatency.state == NSControlStateValueOn));
-  }
+  // Always stored: where frame generation is unsupported the popup shows
+  // Off, so playing there turns a stored on back off instead of keeping it.
+  Store(d, kFrameGenKey, @(self.frameGen.indexOfSelectedItem));
+  Store(d, kFrameGenLowLatencyKey, @(self.frameGenLowLatency.state == NSControlStateValueOn));
   [d setObject:LauncherLanguageCode(self.language.indexOfSelectedItem) forKey:kGameLanguageKey];
   Store(d, kAntiAliasingKey, @(self.antialiasing.indexOfSelectedItem));
   Store(d, kMetalFXScaleKey, @(self.metalfxScale.selectedTag));

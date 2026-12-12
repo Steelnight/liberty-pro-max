@@ -258,6 +258,25 @@ void TestFrameGen() {
       EXPECT(mode ? std::getenv("GTAIV_FPS_REPORT") != nullptr : std::getenv("GTAIV_FPS_REPORT") == nullptr);
     }
   EXPECT(std::strcmp(FrameGenFor(9), "off") == 0);
+  // The mode in force, not the stored one: stored on with low latency on
+  // an unsupported machine (the Mac passes effective mode 0) exports
+  // nothing frame-generated, and stale values do not survive.
+  [d setInteger:2 forKey:kFrameGenKey];
+  [d setBool:YES forKey:kFrameGenLowLatencyKey];
+  setenv("RECOMP_FRAMES_IN_FLIGHT", "2", 1);
+  unsetenv("GTAIV_FPS_REPORT");
+  ApplyOptions(d, 0);
+  EXPECT(std::strcmp(std::getenv("RECOMP_FRAMEGEN"), "off") == 0);
+  EXPECT(std::getenv("RECOMP_FRAMES_IN_FLIGHT") == nullptr);
+  EXPECT(std::getenv("GTAIV_FPS_REPORT") == nullptr);
+  // Effective on: the vsync and frame-limit choices written earlier in
+  // ApplyOptions are removed again (frame generation sets both itself).
+  [d setInteger:1 forKey:kVsyncKey];       // on
+  [d setInteger:2 forKey:kFrameLimitKey];  // 60 fps
+  ApplyOptions(d, 2);
+  EXPECT(std::strcmp(std::getenv("RECOMP_FRAMEGEN"), "metalfx-full") == 0);
+  EXPECT(std::getenv("GTAIV_VSYNC") == nullptr);
+  EXPECT(std::getenv("GTAIV_FPS_LIMIT") == nullptr);
   unsetenv("RECOMP_FRAMEGEN");
   [d removePersistentDomainForName:@"launcher_options_test.framegen"];
 }

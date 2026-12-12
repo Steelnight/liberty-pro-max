@@ -498,7 +498,11 @@ inline NSInteger RayTracingIndex(NSUserDefaults* d) {
 }
 
 // The options as the game reads them: environment variables of this process.
-void ApplyOptions(NSUserDefaults* d) {
+// frameGenMode is the mode in force this launch when the caller knows it
+// (the Mac launcher passes 0 where the GPU/system cannot generate
+// frames); -1 reads the stored choice, as the iOS/tvOS launchers do (they
+// offer no frame generation of their own).
+void ApplyOptions(NSUserDefaults* d, NSInteger frameGenMode = -1) {
   setenv("GTAIV_FULLSCREEN", [d boolForKey:kWindowKey] ? "window" : "desktop", 1);
   setenv("GTAIV_TOUCH", [d boolForKey:kTouchKey] ? "1" : "0", 1);
   setenv("GTAIV_OVER_NOTCH", [d boolForKey:kOverNotchKey] ? "1" : "0", 1);
@@ -533,13 +537,23 @@ void ApplyOptions(NSUserDefaults* d) {
   setenv("RECOMP_SHARPNESS", SharpnessFor([d integerForKey:kTaaSharpeningKey]), 1);
   // Always written, so that with Off a value from the shell does not reach
   // the game.
-  setenv("RECOMP_FRAMEGEN", FrameGenFor([d integerForKey:kFrameGenKey]), 1);
-  if ([d integerForKey:kFrameGenKey] != 0) {
+  const NSInteger frameGen = frameGenMode >= 0 ? frameGenMode : [d integerForKey:kFrameGenKey];
+  const bool frameGenOn = frameGen == 1 || frameGen == 2;
+  setenv("RECOMP_FRAMEGEN", FrameGenFor(frameGen), 1);
+  if (frameGenOn) {
     if ([d boolForKey:kFrameGenLowLatencyKey]) setenv("RECOMP_FRAMES_IN_FLIGHT", "2", 1);
+    else unsetenv("RECOMP_FRAMES_IN_FLIGHT");
     // The frame rate, GPU time, display intervals and latency in the log
     // every 5 s (present.cpp), beside frame generation's own report: what
     // a report of how it played needs.
     setenv("GTAIV_FPS_REPORT", "5", 0);
+    // Frame generation sets vertical sync and the frame rate itself
+    // (half the display's refresh): the limiter choices above must not
+    // also reach the game.
+    unsetenv("GTAIV_VSYNC");
+    unsetenv("GTAIV_FPS_LIMIT");
+  } else {
+    unsetenv("RECOMP_FRAMES_IN_FLIGHT");
   }
   if (const char* curve = OutputCurveFor([d integerForKey:kConsoleGammaKey]))
     setenv("RECOMP_OUTPUT_CURVE", curve, 1);
