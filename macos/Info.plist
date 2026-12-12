@@ -37,5 +37,8 @@
 	<true/>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<false/>
+	<!-- LAN multiplayer reaches other players on the local network. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Liberty Pro Max connects to other players on your local network for LAN multiplayer.</string>
 </dict>
 </plist>

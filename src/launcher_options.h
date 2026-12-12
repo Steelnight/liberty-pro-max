@@ -588,7 +588,12 @@ void ApplyOptions(NSUserDefaults* d, NSInteger frameGenMode = -1) {
   for (NSArray* pair in @[ @[ kNetNameKey, @"GTAIV_NET_NAME" ], @[ kNetHostsKey, @"GTAIV_NET_HOSTS" ] ]) {
     NSString* v = [[d stringForKey:pair[0]] ?: @""
         stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    // The name the game shows is 15 letters at most (xlive's PlayerName,
+    // as DefaultPlayerName); enforce it here too, not only for the default.
+    if ([pair[0] isEqualToString:kNetNameKey] && v.length > 15) v = [v substringToIndex:15];
+    // Empty unsets, so a value from the shell does not reach the game.
     if (v.length) setenv([pair[1] UTF8String], v.UTF8String, 1);
+    else unsetenv([pair[1] UTF8String]);
   }
   setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);
   setenv("GTAIV_EXECUTIONS", [d boolForKey:kExecutionsKey] ? "1" : "0", 1);

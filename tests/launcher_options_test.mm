@@ -281,6 +281,33 @@ void TestFrameGen() {
   [d removePersistentDomainForName:@"launcher_options_test.framegen"];
 }
 
+// Network play: an empty name or host list unsets the variable (a value
+// from the shell must not reach the game), the name is capped at the 15
+// letters the game shows, and the hosts pass through whole.
+void TestNetworkPlay() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.network"];
+  [d removePersistentDomainForName:@"launcher_options_test.network"];
+  RegisterDefaults(d);
+  EXPECT([kNetNameKey isEqualToString:@"NetworkName"]);
+  EXPECT([kNetHostsKey isEqualToString:@"NetworkHosts"]);
+  setenv("GTAIV_NET_NAME", "stale", 1);
+  setenv("GTAIV_NET_HOSTS", "stale", 1);
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_NET_NAME") == nullptr);
+  EXPECT(std::getenv("GTAIV_NET_HOSTS") == nullptr);
+  [d setObject:@"12345678901234567890" forKey:kNetNameKey];
+  [d setObject:@"100.101.102.103, 100.101.102.104" forKey:kNetHostsKey];
+  ApplyOptions(d);
+  EXPECT(std::strcmp(std::getenv("GTAIV_NET_NAME"), "123456789012345") == 0);
+  EXPECT(std::strcmp(std::getenv("GTAIV_NET_HOSTS"), "100.101.102.103, 100.101.102.104") == 0);
+  [d setObject:@"  ABBA  " forKey:kNetNameKey];
+  ApplyOptions(d);
+  EXPECT(std::strcmp(std::getenv("GTAIV_NET_NAME"), "ABBA") == 0);
+  unsetenv("GTAIV_NET_NAME");
+  unsetenv("GTAIV_NET_HOSTS");
+  [d removePersistentDomainForName:@"launcher_options_test.network"];
+}
+
 bool Has(NSArray* a, NSString* k) { return [a containsObject:k]; }
 
 void TestLauncherLanguage() {
@@ -461,6 +488,7 @@ int main() {
     TestBloomOwnership();
     TestColourFilter();
     TestFrameGen();
+    TestNetworkPlay();
     TestEpisodesNote();
     TestTvDefaults();
     TestLauncherLanguage();

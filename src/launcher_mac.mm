@@ -908,7 +908,8 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
 }
 
 // This Mac's IPv4 addresses for the Network tab: the LAN's first, then a
-// VPN's (Tailscale's 100.64.0.0/10, ZeroTier and the like).
+// VPN tunnel's (utun, ZeroTier and the like, by interface name: a
+// 100.64.0.0/10 address on en* is this network's CGNAT address, not a VPN).
 static NSString* OwnAddresses() {
   NSMutableArray<NSString*>* lan = [NSMutableArray new];
   NSMutableArray<NSString*>* vpn = [NSMutableArray new];
@@ -921,14 +922,11 @@ static NSString* OwnAddresses() {
       char s[INET_ADDRSTRLEN];
       if (!inet_ntop(AF_INET, &a, s, sizeof s)) continue;
       NSString* addr = @(s);
-      const bool cgnat = (ntohl(a.s_addr) & 0xFFC00000u) == 0x64400000u;
-      if (cgnat || strncmp(i->ifa_name, "en", 2)) {
-        if (cgnat || !strncmp(i->ifa_name, "utun", 4) || !strncmp(i->ifa_name, "zt", 2) ||
-            !strncmp(i->ifa_name, "feth", 4))
-          if (![vpn containsObject:addr]) [vpn addObject:addr];
-      } else if (![lan containsObject:addr]) {
-        [lan addObject:addr];
-      }
+      const bool tunnel = !strncmp(i->ifa_name, "utun", 4) || !strncmp(i->ifa_name, "zt", 2) ||
+                          !strncmp(i->ifa_name, "feth", 4) || !strncmp(i->ifa_name, "ipsec", 5) ||
+                          !strncmp(i->ifa_name, "ppp", 3);
+      NSMutableArray<NSString*>* into = tunnel ? vpn : lan;
+      if (![into containsObject:addr]) [into addObject:addr];
     }
     freeifaddrs(list);
   }
