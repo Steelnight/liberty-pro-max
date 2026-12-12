@@ -2,7 +2,7 @@
 
 ```bash
 brew install cmake ninja sdl3 ffmpeg llvm@22 glslang spirv-cross python
-git clone --branch liberty https://github.com/Awis13/x86recomp vendor/x86recomp
+git clone --branch liberty https://github.com/Steelnight/x86recomp vendor/x86recomp
 git -C vendor/x86recomp checkout "$(cut -d' ' -f2 X86RECOMP)"
 export GTAIV_GAME_DIR="/path/to/Grand Theft Auto IV"
 
@@ -12,9 +12,9 @@ cmake --preset release && cmake --build --preset release   # the game
 ```
 
 The `X86RECOMP` pin merges x86recomp's frame-generation and LAN commits
-(both based on `94d677c`, disjoint files). Until that merge commit is
-pushed to the `liberty` branch of Awis13/x86recomp, the checkout above
-needs the maintainer's vendor clone (fetch the pinned sha from it).
+(both based on `94d677c`, disjoint files). The combined merge commit is
+on the `liberty` branch of Steelnight/x86recomp (the fork cloned above);
+it is not yet on Awis13/x86recomp's `liberty`.
 
 The app is `out/build/release/Liberty Pro Max.app`; the plain executable,
 `out/build/release/gtaiv --game-dir "$GTAIV_GAME_DIR"`, starts without the
