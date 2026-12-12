@@ -17,11 +17,16 @@
 
 #import <AppKit/AppKit.h>
 
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -37,6 +42,7 @@
 #include "runtime/gfx/prewarm.h"
 #include "runtime/gfx/rt_denoise.h"
 #include "runtime/gfx/rt_support.h"
+#include "runtime/gfx/frame_gen_support.h"
 
 namespace {
 
@@ -419,9 +425,18 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSPopUpButton* display;
 @property(strong) NSPopUpButton* vsync;
 @property(strong) NSPopUpButton* frameLimit;
+@property(strong) NSPopUpButton* frameGen;
+@property(strong) NSButton* frameGenLowLatency;
+@property(strong) NSTextField* frameGenNote;
 @property(strong) NSPopUpButton* language;
 @property(strong) NSPopUpButton* antialiasing;
 @property(strong) NSPopUpButton* metalfxScale;
+// MetalFX's resolution, the player's own (kMetalFXCustomScale): a slider and
+// a field for the percent beside the list, shown while it is chosen.
+@property(strong) NSSlider* metalfxCustom;
+@property(strong) NSTextField* metalfxCustomField;
+@property(strong) NSTextField* metalfxCustomUnit;
+@property(strong) NSStackView* metalfxRow;
 @property(strong) NSPopUpButton* sharpening;
 @property(strong) NSPopUpButton* consoleGamma;
 @property(strong) NSPopUpButton* colourFilter;
@@ -454,6 +469,8 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
 @property(strong) NSTextField* preparing;
 @property(strong) NSStackView* stack;
 @property(strong) GtaivAchievementsTab* achievementsTab;
+@property(strong) NSTextField* netName;
+@property(strong) NSTextField* netHosts;
 @property(copy) NSString* folder;
 @property NSModalResponse response;
 @end
@@ -511,6 +528,39 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
                   selected:std::clamp<NSInteger>([d integerForKey:kVsyncKey], 0, 2)];
   self.frameLimit = [self popup:@[ @"Off", @"30 fps", @"60 fps", @"120 fps" ]
                        selected:std::clamp<NSInteger>([d integerForKey:kFrameLimitKey], 0, 3)];
+  // Frame generation (kFrameGenKey): offered where MetalFX has the frame
+  // interpolator; the note says what the display's refresh makes of it.
+  const bool fgSupported = recomp::gfx::FrameGenSupportedHere();
+  self.frameGen = [self popup:@[ @"Off", @"MetalFX 2× (balanced)", @"MetalFX 2× (full resolution)" ]
+                     selected:fgSupported ? std::clamp<NSInteger>([d integerForKey:kFrameGenKey], 0, 2) : 0];
+  self.frameGen.enabled = fgSupported;
+  self.frameGen.target = self;
+  self.frameGen.action = @selector(frameGenChanged:);
+  self.frameGenLowLatency = [NSButton checkboxWithTitle:@"Lower latency (2 frames queued instead of 3)"
+                                                 target:nil
+                                                 action:nil];
+  self.frameGenLowLatency.state =
+      [d boolForKey:kFrameGenLowLatencyKey] ? NSControlStateValueOn : NSControlStateValueOff;
+  {
+    NSInteger hz = 60;
+    for (NSScreen* scr in NSScreen.screens) hz = std::max(hz, scr.maximumFramesPerSecond);
+    NSString* text =
+        fgSupported
+            ? [NSString stringWithFormat:@"Makes a frame between every two the game draws: the game runs at half the "
+                                         @"display's refresh (%ld fps) and is shown at %ld fps. The HUD is not "
+                                         @"interpolated. Vertical sync and the frame limit are set by it; about one "
+                                         @"refresh more latency. Balanced makes the in-between frames at up to "
+                                         @"1440×900 (about 8 ms a frame on an M1); full resolution costs about 14 ms "
+                                         @"at 1920×1200. Lower latency queues one frame less: about %ld ms less delay, "
+                                         @"but it needs spare GPU time (on an M1 at 1920×1200 the game fell from "
+                                         @"30 to 24 fps, unevenly).",
+                                         (long)(hz / 2), (long)hz, (long)std::lround(1000.0 / double(hz))]
+            : @"Needs macOS 26 or newer and a GPU with MetalFX frame interpolation.";
+    self.frameGenNote = [NSTextField wrappingLabelWithString:text];
+    self.frameGenNote.textColor = NSColor.secondaryLabelColor;
+    self.frameGenNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    self.frameGenNote.preferredMaxLayoutWidth = kNoteWidth;
+  }
   self.language = [self popup:LauncherLanguageTitles() selected:LauncherLanguageIndex(d)];
   self.antialiasing = [self popup:@[
     @"Off", @"SMAA (light)", @"MetalFX (temporal)", @"TAA (temporal, light)", @"SMAA + MetalFX spatial (fast)"
@@ -518,8 +568,45 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
                          selected:std::clamp<NSInteger>([d integerForKey:kAntiAliasingKey], 0, 4)];
   self.antialiasing.target = self;
   self.antialiasing.action = @selector(antialiasingChanged:);
-  self.metalfxScale = [self popup:@[ @"Native (100%)", @"Quality (67%)", @"Balanced (58%)", @"Performance (50%)" ]
-                         selected:std::clamp<NSInteger>([d integerForKey:kMetalFXScaleKey], 0, 3)];
+  {
+    // (Listed by size; each item's tag the code stored, kMetalFXScales.)
+    NSMutableArray<NSString*>* titles = [NSMutableArray array];
+    for (const MetalFXScaleChoice& c : kMetalFXScales) [titles addObject:c.title];
+    self.metalfxScale = [self popup:titles selected:0];
+    for (NSUInteger i = 0; i < std::size(kMetalFXScales); i++)
+      [self.metalfxScale itemAtIndex:NSInteger(i)].tag = kMetalFXScales[i].code;
+    [self.metalfxScale.menu addItem:NSMenuItem.separatorItem];
+    [self.metalfxScale addItemWithTitle:@"Custom…"];
+    self.metalfxScale.lastItem.tag = kMetalFXCustomScale;
+    if (![self.metalfxScale selectItemWithTag:[d integerForKey:kMetalFXScaleKey]]) [self.metalfxScale selectItemAtIndex:0];
+    self.metalfxScale.target = self;
+    self.metalfxScale.action = @selector(metalfxScaleChanged:);
+    const NSInteger percent = std::clamp([d integerForKey:kMetalFXCustomScaleKey], kMetalFXCustomPercent[0],
+                                         kMetalFXCustomPercent[1]);
+    self.metalfxCustom = [NSSlider sliderWithValue:double(percent)
+                                          minValue:double(kMetalFXCustomPercent[0])
+                                          maxValue:double(kMetalFXCustomPercent[1])
+                                            target:self
+                                            action:@selector(metalfxCustomSlid:)];
+    self.metalfxCustom.numberOfTickMarks = 6;  // every 10%
+    [self.metalfxCustom.widthAnchor constraintEqualToConstant:150].active = YES;
+    NSNumberFormatter* f = [NSNumberFormatter new];
+    f.allowsFloats = NO;
+    f.minimum = @(kMetalFXCustomPercent[0]);
+    f.maximum = @(kMetalFXCustomPercent[1]);
+    self.metalfxCustomField = [NSTextField textFieldWithString:[NSString stringWithFormat:@"%ld", (long)percent]];
+    self.metalfxCustomField.formatter = f;
+    self.metalfxCustomField.alignment = NSTextAlignmentRight;
+    self.metalfxCustomField.target = self;
+    self.metalfxCustomField.action = @selector(metalfxCustomTyped:);
+    [self.metalfxCustomField.widthAnchor constraintEqualToConstant:44].active = YES;
+    self.metalfxCustomUnit = [NSTextField labelWithString:@"%"];
+    self.metalfxRow = [NSStackView
+        stackViewWithViews:@[ self.metalfxScale, self.metalfxCustom, self.metalfxCustomField, self.metalfxCustomUnit ]];
+    self.metalfxRow.spacing = 8;
+    [self.metalfxRow setCustomSpacing:4 afterView:self.metalfxCustomField];
+    [self metalfxScaleChanged:nil];
+  }
   self.sharpening = [self popup:@[ @"Off", @"Low", @"Medium", @"High" ]
                        selected:std::clamp<NSInteger>([d integerForKey:kTaaSharpeningKey], 0, 3)];
   [self antialiasingChanged:nil];
@@ -570,9 +657,12 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ NSGridCell.emptyContentView, self.overNotch ],
     @[ [self label:@"Vertical sync:"], self.vsync ],
     @[ [self label:@"Frame limit:"], self.frameLimit ],
+    @[ [self label:@"Frame generation:"], self.frameGen ],
+    @[ NSGridCell.emptyContentView, self.frameGenLowLatency ],
+    @[ NSGridCell.emptyContentView, self.frameGenNote ],
     @[ [self label:@"Anti-aliasing:"], self.antialiasing ],
     @[ NSGridCell.emptyContentView, self.denoiseNote ],
-    @[ [self label:@"MetalFX resolution:"], self.metalfxScale ],
+    @[ [self label:@"MetalFX resolution:"], self.metalfxRow ],
     @[ NSGridCell.emptyContentView, aaNote ],
     @[ [self label:@"Sharpening:"], self.sharpening ],
     @[ [self label:@"Console gamma:"], self.consoleGamma ],
@@ -587,6 +677,7 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     @[ [self label:@"Saves:"], savesFolder ],
   ]];
   grid.rowSpacing = 10;
+  [self frameGenChanged:nil];
   BOOL notch = NO;
   for (NSScreen* s in NSScreen.screens) notch = notch || s.safeAreaInsets.top > 0;
   [grid cellForView:self.overNotch].row.hidden = !notch;
@@ -730,10 +821,12 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     [achievementsPane refreshIfChanged];
   }];
 
+  NSGridView* network = [self networkGrid:d];
+
   self.tabs = [NSTabView new];
   self.tabs.delegate = self;
   for (NSArray* tab in @[ @[ @"General", grid ], @[ @"Extras", extras ], @[ @"Achievements", self.achievementsTab.view ],
-                          @[ @"Advanced", advScroll ] ]) {
+                          @[ @"Network", network ], @[ @"Advanced", advScroll ] ]) {
     NSTabViewItem* item = [[NSTabViewItem alloc] initWithIdentifier:tab[0]];
     item.label = tab[0];
     NSView* page = [NSView new];
@@ -810,12 +903,96 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   [self.window center];
 }
 
+// This Mac's IPv4 addresses for the Network tab: the LAN's first, then a
+// VPN's (Tailscale's 100.64.0.0/10, ZeroTier and the like).
+static NSString* OwnAddresses() {
+  NSMutableArray<NSString*>* lan = [NSMutableArray new];
+  NSMutableArray<NSString*>* vpn = [NSMutableArray new];
+  ifaddrs* list = nullptr;
+  if (getifaddrs(&list) == 0) {
+    for (ifaddrs* i = list; i; i = i->ifa_next) {
+      if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET) continue;
+      if (!(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK)) continue;
+      const in_addr a = reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr;
+      char s[INET_ADDRSTRLEN];
+      if (!inet_ntop(AF_INET, &a, s, sizeof s)) continue;
+      NSString* addr = @(s);
+      const bool cgnat = (ntohl(a.s_addr) & 0xFFC00000u) == 0x64400000u;
+      if (cgnat || strncmp(i->ifa_name, "en", 2)) {
+        if (cgnat || !strncmp(i->ifa_name, "utun", 4) || !strncmp(i->ifa_name, "zt", 2) ||
+            !strncmp(i->ifa_name, "feth", 4))
+          if (![vpn containsObject:addr]) [vpn addObject:addr];
+      } else if (![lan containsObject:addr]) {
+        [lan addObject:addr];
+      }
+    }
+    freeifaddrs(list);
+  }
+  NSMutableArray<NSString*>* parts = [NSMutableArray new];
+  if (lan.count) [parts addObject:[NSString stringWithFormat:@"%@ (this network)", [lan componentsJoinedByString:@", "]]];
+  if (vpn.count) [parts addObject:[NSString stringWithFormat:@"%@ (VPN)", [vpn componentsJoinedByString:@", "]]];
+  return parts.count ? [parts componentsJoinedByString:@"\n"] : @"No network";
+}
+
+// The name the game gives the player when none is set (xlive.cpp's
+// PlayerName): the host name, dashes as spaces, 15 letters at most.
+static NSString* DefaultPlayerName() {
+  char h[256] = {};
+  gethostname(h, sizeof h - 1);
+  NSString* s = [[@(h) componentsSeparatedByString:@"."] firstObject] ?: @"";
+  s = [[s stringByReplacingOccurrencesOfString:@"-" withString:@" "] stringByReplacingOccurrencesOfString:@"_"
+                                                                                               withString:@" "];
+  if (s.length > 15) s = [s substringToIndex:15];
+  s = [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  return s.length ? s : @"Player";
+}
+
+// The Network tab: the multiplayer name and the hosts to join directly.
+- (NSGridView*)networkGrid:(NSUserDefaults*)d {
+  self.netName = [NSTextField textFieldWithString:[d stringForKey:kNetNameKey] ?: @""];
+  self.netName.placeholderString = DefaultPlayerName();
+  self.netHosts = [NSTextField textFieldWithString:[d stringForKey:kNetHostsKey] ?: @""];
+  self.netHosts.placeholderString = @"For example 100.101.102.103";
+  for (NSTextField* f in @[ self.netName, self.netHosts ])
+    [f.widthAnchor constraintEqualToConstant:320].active = YES;
+  auto note = [](NSString* text) {
+    NSTextField* t = [NSTextField wrappingLabelWithString:text];
+    t.textColor = NSColor.secondaryLabelColor;
+    t.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    t.preferredMaxLayoutWidth = kNoteWidth;
+    [t.widthAnchor constraintEqualToConstant:kNoteWidth].active = YES;
+    return t;
+  };
+  NSTextField* nameNote = note(@"The name other players see, up to 15 letters. Empty: the one shown, from this Mac's name.");
+  NSTextField* hostsNote = note(
+      @"On the same Wi-Fi leave this empty: the phone's Multiplayer > Player Match > LAN finds the games "
+      @"by itself. For a friend elsewhere, install Tailscale (or ZeroTier) on both Macs, then enter the "
+      @"host's address there; separate several with commas. The host leaves it empty.");
+  NSTextField* addresses = [NSTextField labelWithString:OwnAddresses()];
+  addresses.selectable = YES;
+  NSTextField* addrNote = note(@"Give the host's address to the players who join.");
+  NSGridView* g = [NSGridView gridViewWithViews:@[
+    @[ [self label:@"Player name:"], self.netName ],
+    @[ NSGridCell.emptyContentView, nameNote ],
+    @[ [self label:@"Join host:"], self.netHosts ],
+    @[ NSGridCell.emptyContentView, hostsNote ],
+    @[ [self label:@"This Mac:"], addresses ],
+    @[ NSGridCell.emptyContentView, addrNote ],
+  ]];
+  g.rowSpacing = 10;
+  g.columnSpacing = 10;
+  [g columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
+  g.rowAlignment = NSGridRowAlignmentFirstBaseline;
+  return g;
+}
+
 // Ray tracing on a GPU with MetalFX's denoiser: the denoiser takes the
 // anti-aliasing's place (the renderer replaces it), so its choices are off
 // and the note says why.
 - (void)rayTracingChanged:(id)sender {
   const BOOL replaced = self.denoiser && self.rayTracing.indexOfSelectedItem > 0;
   for (NSPopUpButton* p in @[ self.antialiasing, self.metalfxScale, self.sharpening ]) p.enabled = !replaced;
+  self.metalfxCustom.enabled = self.metalfxCustomField.enabled = !replaced;
   [self.generalGrid cellForView:self.denoiseNote].row.hidden = !replaced;
 }
 // The line under the buttons: `text`, or none (nil). The window grows or
@@ -864,9 +1041,14 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   Store(d, kOverNotchKey, @(self.overNotch.state == NSControlStateValueOn));
   Store(d, kVsyncKey, @(self.vsync.indexOfSelectedItem));
   Store(d, kFrameLimitKey, @(self.frameLimit.indexOfSelectedItem));
+  if (self.frameGen.enabled) {
+    Store(d, kFrameGenKey, @(self.frameGen.indexOfSelectedItem));
+    Store(d, kFrameGenLowLatencyKey, @(self.frameGenLowLatency.state == NSControlStateValueOn));
+  }
   [d setObject:LauncherLanguageCode(self.language.indexOfSelectedItem) forKey:kGameLanguageKey];
   Store(d, kAntiAliasingKey, @(self.antialiasing.indexOfSelectedItem));
-  Store(d, kMetalFXScaleKey, @(self.metalfxScale.indexOfSelectedItem));
+  Store(d, kMetalFXScaleKey, @(self.metalfxScale.selectedTag));
+  Store(d, kMetalFXCustomScaleKey, @(self.metalfxCustomPercent));
   Store(d, kTaaSharpeningKey, @(self.sharpening.indexOfSelectedItem));
   Store(d, kConsoleGammaKey, @(self.consoleGamma.indexOfSelectedItem));
   Store(d, kColourFilterKey, @(self.colourFilter.indexOfSelectedItem));
@@ -874,6 +1056,11 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   Store(d, kSkipIntroKey, @(self.skipIntro.state == NSControlStateValueOn));
   Store(d, kContinueKey, @(self.continueSave.state == NSControlStateValueOn));
   Store(d, kModsKey, @(self.mods.state == NSControlStateValueOn));
+  for (NSArray* pair in @[ @[ self.netName, kNetNameKey ], @[ self.netHosts, kNetHostsKey ] ]) {
+    NSString* v = [[pair[0] stringValue] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (v.length) [d setObject:v forKey:pair[1]];
+    else [d removeObjectForKey:pair[1]];
+  }
   Store(d, kShadowsKey, @(self.shadows.indexOfSelectedItem));
   Store(d, kReflectionsKey, @(self.reflections.indexOfSelectedItem));
   Store(d, kRayTracingKey, @(self.rayTracing.indexOfSelectedItem));
@@ -898,9 +1085,41 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   [self finishWithResponse:NSModalResponseOK];
 }
 
+// Frame generation sets vertical sync and the game's frame rate itself:
+// those choices greyed then; its latency choice greyed without it.
+- (void)frameGenChanged:(id)sender {
+  const bool off = self.frameGen.indexOfSelectedItem == 0;
+  self.vsync.enabled = off;
+  self.frameLimit.enabled = off;
+  self.frameGenLowLatency.enabled = self.frameGen.enabled && !off;
+}
+
 // Sharpening follows TAA and MetalFX only: greyed with the others.
 - (void)antialiasingChanged:(id)sender {
   self.sharpening.enabled = SharpeningApplies(self.antialiasing.indexOfSelectedItem);
+}
+
+// MetalFX's own resolution: its slider and field shown while it is chosen.
+- (void)metalfxScaleChanged:(id)sender {
+  const BOOL hide = self.metalfxScale.selectedTag != kMetalFXCustomScale;
+  for (NSView* v in @[ self.metalfxCustom, self.metalfxCustomField, self.metalfxCustomUnit ]) v.hidden = hide;
+}
+
+// The slider and the field kept to the same whole percent.
+- (void)metalfxCustomSlid:(id)sender {
+  self.metalfxCustomField.integerValue = std::lround(self.metalfxCustom.doubleValue);
+}
+
+- (void)metalfxCustomTyped:(id)sender {
+  self.metalfxCustom.doubleValue = double(self.metalfxCustomPercent);
+  self.metalfxCustomField.integerValue = self.metalfxCustomPercent;
+}
+
+// The percent the field holds (the slider's if it holds none), in range.
+- (NSInteger)metalfxCustomPercent {
+  const NSInteger typed = self.metalfxCustomField.stringValue.length ? self.metalfxCustomField.integerValue
+                                                                     : std::lround(self.metalfxCustom.doubleValue);
+  return std::clamp(typed, kMetalFXCustomPercent[0], kMetalFXCustomPercent[1]);
 }
 
 - (void)tabView:(NSTabView*)tabView didSelectTabViewItem:(NSTabViewItem*)item {
@@ -1041,20 +1260,22 @@ void RunLauncherIfWanted(int argc, char** argv) {
     l.folder = folder;
     [l build:d];
     // Dev aids: GTAIV_LAUNCHER_SNAPSHOT=file.png draws the window there
-    // (unshown) and exits, GTAIV_LAUNCHER_SNAPSHOT_EXTRAS and
-    // GTAIV_LAUNCHER_SNAPSHOT_ADVANCED its other tabs to their files;
+    // (unshown) and exits, GTAIV_LAUNCHER_SNAPSHOT_EXTRAS,
+    // GTAIV_LAUNCHER_SNAPSHOT_NETWORK and GTAIV_LAUNCHER_SNAPSHOT_ADVANCED
+    // its other tabs to their files;
     // GTAIV_LAUNCHER_AUTOPLAY=1 presses Play.
     if (const char* snap = std::getenv("GTAIV_LAUNCHER_SNAPSHOT")) {
       NSView* v = l.window.contentView;
       v.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-      const std::pair<int, const char*> shots[] = {
-          {0, snap},
-          {1, std::getenv("GTAIV_LAUNCHER_SNAPSHOT_EXTRAS")},
-          {2, std::getenv("GTAIV_LAUNCHER_SNAPSHOT_ADVANCED")},
+      const std::pair<NSString*, const char*> shots[] = {
+          {@"General", snap},
+          {@"Extras", std::getenv("GTAIV_LAUNCHER_SNAPSHOT_EXTRAS")},
+          {@"Network", std::getenv("GTAIV_LAUNCHER_SNAPSHOT_NETWORK")},
+          {@"Advanced", std::getenv("GTAIV_LAUNCHER_SNAPSHOT_ADVANCED")},
       };
       for (const auto& [tab, file] : shots) {
         if (!file) continue;
-        [l.tabs selectTabViewItemAtIndex:tab];
+        [l.tabs selectTabViewItemWithIdentifier:tab];
         [l.window layoutIfNeeded];
         NSBitmapImageRep* rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
         NSGraphicsContext* ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];

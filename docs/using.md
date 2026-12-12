@@ -125,6 +125,15 @@ and the English title screen. The stock Japanese files are not touched, and
 without the Chinese files the game stays in English. The larger atlas is only
 used in Chinese, so the Japanese text draws as before.
 
+Korean patches (`KoreanPatch.ini`, `common/text/american.gxt`,
+`common/data/fonts_j.dat`, `pc/textures/fonts_j.wtd`, and optional
+`KoreanPatch_web.dat`) are supported natively (`src/korean_patch.cpp`) when
+placed in the game folder or in `mods/`. `KoreanPatch.asi` / `dinput8.dll` do
+not need to be loaded as x86 binaries; compact font atlases (`font4g`,
+`font4b`), custom 2-byte UTF-8 codecs, script text narrowing, English layout
+fonts, save slot names, and translated web pages are handled by the runtime
+automatically (`GTAIV_KOREAN_PATCH=0` disables this).
+
 ## Your own music
 
 Independence FM plays your own music, as on Windows. Put the files in the

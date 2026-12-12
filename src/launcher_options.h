@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -24,8 +25,57 @@ NSString* const kVsyncKey = @"VerticalSync";  // 0 the game's setting, 1 on, 2 o
 NSString* const kFrameLimitKey = @"FrameLimit";
 const int kMacFrameLimits[] = {0, 30, 60, 120};
 NSString* const kMetalFXKey = @"MetalFX";      // earlier versions: on/off
+// Frame generation (the runtime's RECOMP_FRAMEGEN): 0 off, 1 MetalFX's
+// frame interpolation, one frame made between every two (2x), the made
+// frames at up to 1440x900 and filtered up (balanced); 2 the same at the
+// game's resolution. Offered where the GPU and system have it
+// (x86recomp's FrameGenSupported, runtime/gfx/frame_gen_support.h); the
+// game is then held to half the display's refresh rate, vsync on.
+NSString* const kFrameGenKey = @"FrameGeneration";
+inline const char* FrameGenFor(NSInteger mode) {
+  return mode == 1 ? "metalfx" : mode == 2 ? "metalfx-full" : "off";
+}
+// With frame generation, lower latency (YES): 2 frames queued ahead of the
+// display instead of the runtime's 3 (RECOMP_FRAMES_IN_FLIGHT). About a
+// refresh less between a frame and the display (M1, 60 Hz: 93 -> 75 ms),
+// but the CPU and GPU overlap less: with the GPU busy 26 ms a frame the
+// game fell from 30 to 24 fps, unevenly. Off by default.
+NSString* const kFrameGenLowLatencyKey = @"FrameGenerationLowLatency";
 NSString* const kAntiAliasingKey = @"AntiAliasing";  // 0 off, 1 SMAA, 2 MetalFX, 3 TAA, 4 SMAA + MetalFX spatial
-NSString* const kMetalFXScaleKey = @"MetalFXScale";  // 0 native, 1 quality, 2 balanced, 3 performance
+// MetalFX's resolution, the share of the screen the scene is drawn at: the
+// codes stored, 0 native, 1 quality (67%), 2 balanced (58%), 3 performance
+// (50%), 4 the player's own (kMetalFXCustomScaleKey); kMetalFXScales lists
+// the fixed ones by size, as the launcher shows them.
+NSString* const kMetalFXScaleKey = @"MetalFXScale";
+const NSInteger kMetalFXCustomScale = 4;
+// The player's own resolution, in percent (kMetalFXCustomPercent's range).
+NSString* const kMetalFXCustomScaleKey = @"MetalFXCustomScale";
+const NSInteger kMetalFXCustomPercent[] = {50, 100};
+struct MetalFXScaleChoice {
+  NSInteger code;
+  const char* scale;  // RECOMP_RENDER_SCALE
+  NSString* title;
+};
+const MetalFXScaleChoice kMetalFXScales[] = {
+    {0, "1.0", @"Native (100%)"},
+    {1, "0.67", @"Quality (67%)"},
+    {2, "0.58", @"Balanced (58%)"},
+    {3, "0.5", @"Performance (50%)"},
+};
+// A stored code's scale (one not known: native).
+inline const char* RenderScaleFor(NSInteger code) {
+  for (const MetalFXScaleChoice& c : kMetalFXScales)
+    if (c.code == code) return c.scale;
+  return "1.0";
+}
+// The player's own resolution (percent, clamped to kMetalFXCustomPercent)
+// as RECOMP_RENDER_SCALE.
+inline std::string CustomRenderScale(NSInteger percent) {
+  const NSInteger p = std::clamp(percent, kMetalFXCustomPercent[0], kMetalFXCustomPercent[1]);
+  char s[8];
+  std::snprintf(s, sizeof s, "%.2f", double(p) / 100.0);
+  return s;
+}
 // The sharpening after TAA and MetalFX: 0 off, 1 low, 2 medium, 3 high.
 // (The key keeps its name from when it was TAA's only.)
 NSString* const kTaaSharpeningKey = @"TaaSharpening";
@@ -94,6 +144,10 @@ inline void ApplyLauncherLanguage(NSUserDefaults* d) {
 }
 // The player's mods (mods.cpp).
 NSString* const kModsKey = @"Mods";
+// Network play (xlive's LAN layer): the player's name (empty: this Mac's
+// name) and the hosts to ask directly, beyond this network (empty: none).
+NSString* const kNetNameKey = @"NetworkName";
+NSString* const kNetHostsKey = @"NetworkHosts";
 // Advanced: 0 the game's own, 1 high.
 NSString* const kShadowsKey = @"ShadowResolution";
 NSString* const kReflectionsKey = @"ReflectionResolution";
@@ -275,6 +329,7 @@ const Fix kFixes[] = {
     {@"TurnIndicatorsManual", "GTAIV_TURN_INDICATORS_MANUAL", @"Turn indicators by hand: [ and ] or bumpers, both for hazards (needs Turn indicators)", false, true},
     {@"RouteIndicators", "GTAIV_TURN_INDICATORS_ROUTE", @"Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand)", false, true},
     {@"PadIcons", "GTAIV_PAD_ICONS", @"Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder)", false, true},
+    {@"NowPlaying", "GTAIV_NOW_PLAYING", @"Now playing: in a vehicle, the song and artist on the radio (as ZiT names them) on screen when you get in, retune or the song changes", false, true},
     {@"PadFeedback", "GTAIV_PAD_FEEDBACK", @"DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted", false, true},
     {@"SpatialAudio", "GTAIV_SPATIAL_AUDIO", @"Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods", true, true},
     {@"PhoneCheats", "GTAIV_PHONE_CHEATS", @"Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100)", false, true},
@@ -413,7 +468,7 @@ NSString* ModsFolder() {
 // The defaults of every option (the player's choices override them).
 void RegisterDefaults(NSUserDefaults* d) {
   NSMutableDictionary* defaults =
-      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
+      [NSMutableDictionary dictionaryWithDictionary:@{kHudKey : @YES, kTouchKey : @YES, kSkipIntroKey : @YES, kFastLoadingKey : @YES, kModsKey : @YES, kStunPunchKey : @YES, kExecutionsKey : @YES, kContinueKey : @YES, kSystemLanguageKey : @YES, kMetalFXScaleKey : @1, kMetalFXCustomScaleKey : @85, kTaaSharpeningKey : @2, kAntiAliasingKey : @3, kAchievementStyleKey : @"classic", kAchievementPositionKey : @"default"}];
   for (const Fix& f : kFixes) defaults[f.key] = @(f.on);
   for (const ShaderChoice& sc : kShaderChoices) defaults[sc.key] = @(sc.def);
   [d registerDefaults:defaults];
@@ -465,15 +520,28 @@ void ApplyOptions(NSUserDefaults* d) {
     case 2:
     case 4: {
       // MetalFX upscales: the scene drawn at this share of the screen.
-      static const char* const kScales[] = {"1.0", "0.67", "0.58", "0.5"};
       setenv("RECOMP_UPSCALER", [d integerForKey:kAntiAliasingKey] == 4 ? "metalfx-spatial" : "metalfx", 1);
-      setenv("RECOMP_RENDER_SCALE", kScales[std::clamp<NSInteger>([d integerForKey:kMetalFXScaleKey], 0, 3)], 1);
+      const NSInteger code = [d integerForKey:kMetalFXScaleKey];
+      setenv("RECOMP_RENDER_SCALE",
+             code == kMetalFXCustomScale ? CustomRenderScale([d integerForKey:kMetalFXCustomScaleKey]).c_str()
+                                         : RenderScaleFor(code),
+             1);
       break;
     }
     case 3: setenv("RECOMP_UPSCALER", "taa", 1); break;
     default: unsetenv("RECOMP_UPSCALER"); break;
   }
   setenv("RECOMP_SHARPNESS", SharpnessFor([d integerForKey:kTaaSharpeningKey]), 1);
+  // Always written, so that with Off a value from the shell does not reach
+  // the game.
+  setenv("RECOMP_FRAMEGEN", FrameGenFor([d integerForKey:kFrameGenKey]), 1);
+  if ([d integerForKey:kFrameGenKey] != 0) {
+    if ([d boolForKey:kFrameGenLowLatencyKey]) setenv("RECOMP_FRAMES_IN_FLIGHT", "2", 1);
+    // The frame rate, GPU time, display intervals and latency in the log
+    // every 5 s (present.cpp), beside frame generation's own report: what
+    // a report of how it played needs.
+    setenv("GTAIV_FPS_REPORT", "5", 0);
+  }
   if (const char* curve = OutputCurveFor([d integerForKey:kConsoleGammaKey]))
     setenv("RECOMP_OUTPUT_CURVE", curve, 1);
   else
@@ -504,6 +572,11 @@ void ApplyOptions(NSUserDefaults* d) {
   // The game's process reads the system's language itself (main.cpp).
   setenv("GTAIV_SYSTEM_LANGUAGE", [d boolForKey:kSystemLanguageKey] ? "1" : "0", 1);
   setenv("GTAIV_MODS", [d boolForKey:kModsKey] ? "1" : "0", 1);
+  for (NSArray* pair in @[ @[ kNetNameKey, @"GTAIV_NET_NAME" ], @[ kNetHostsKey, @"GTAIV_NET_HOSTS" ] ]) {
+    NSString* v = [[d stringForKey:pair[0]] ?: @""
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (v.length) setenv([pair[1] UTF8String], v.UTF8String, 1);
+  }
   setenv("GTAIV_STUN_PUNCH", [d boolForKey:kStunPunchKey] ? "1" : "0", 1);
   setenv("GTAIV_EXECUTIONS", [d boolForKey:kExecutionsKey] ? "1" : "0", 1);
   for (const Fix& f : kFixes) setenv(f.env, [d boolForKey:f.key] ? "1" : "0", 1);

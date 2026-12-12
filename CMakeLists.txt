@@ -39,6 +39,7 @@ if(TARGET gtaiv_lifted)
     src/bench.cpp src/fixes.cpp src/jobs.cpp src/options.cpp src/perf.cpp src/episodes.cpp src/mods.cpp src/threads.cpp src/native.cpp src/pad_icons.cpp
     src/saves.cpp
     src/pad_feedback.cpp
+    src/now_playing.cpp
     src/spatial_audio.cpp
     src/rt_cascades.cpp
     src/rt_lights.cpp
@@ -46,6 +47,7 @@ if(TARGET gtaiv_lifted)
     src/community_fixes.cpp
     src/bloom_menu.cpp
     src/cjk_font.cpp
+    src/korean_patch.cpp
     src/high_fps_fixes.cpp
     src/update_folder.cpp
     src/ff_shaders.cpp
@@ -112,7 +114,8 @@ if(TARGET gtaiv_lifted)
     target_sources(gtaiv PRIVATE src/launcher_mac.mm src/save_sync_mac.mm src/save_cloud.mm)
     set_source_files_properties(src/launcher_mac.mm src/save_sync_mac.mm src/save_cloud.mm
                                 PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(gtaiv PRIVATE "-framework AppKit" "-framework Metal")  # Metal: runtime/gfx/rt_support.h
+    # Metal and MetalFX: runtime/gfx/rt_support.h, runtime/gfx/frame_gen_support.h
+    target_link_libraries(gtaiv PRIVATE "-framework AppKit" "-framework Metal" "-framework MetalFX")
     # "Liberty Pro Max.app" next to the plain executable: a bundle that says
     # it is a game (macos/Info.plist), so that macOS turns Game Mode on
     # while it runs full screen in front. Its executable is the same build;
@@ -121,10 +124,18 @@ if(TARGET gtaiv_lifted)
     # Its icon is out/icons/AppIcon.icns when that has been made
     # (tools/make_ios_icon.py --mac, from the player's game files).
     set_property(TARGET gtaiv APPEND PROPERTY BUILD_RPATH "@executable_path/../Frameworks")
-    set(app "${CMAKE_BINARY_DIR}/Liberty Pro Max.app")
+    # GTAIV_APP_NAME and GTAIV_BUNDLE_ID: another app beside the usual one
+    # (a test build kept apart from the installed game: its own settings,
+    # the same saves).
+    set(GTAIV_APP_NAME "Liberty Pro Max" CACHE STRING "The Mac app's name")
+    set(GTAIV_BUNDLE_ID "io.github.awis13.liberty-pro-max" CACHE STRING "The Mac app's bundle identifier")
+    set(app "${CMAKE_BINARY_DIR}/${GTAIV_APP_NAME}.app")
     add_custom_command(TARGET gtaiv POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E make_directory "${app}/Contents/MacOS" "${app}/Contents/Frameworks"
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist"
+      COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist"
+              "${app}/Contents/Info.plist"
+      COMMAND /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${GTAIV_BUNDLE_ID}"
+              -c "Set :CFBundleName ${GTAIV_APP_NAME}" -c "Set :CFBundleDisplayName ${GTAIV_APP_NAME}"
               "${app}/Contents/Info.plist"
       # (Removed first: a running copy keeps its file.)
       COMMAND ${CMAKE_COMMAND} -E rm -f "${app}/Contents/MacOS/gtaiv"

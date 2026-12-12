@@ -4,26 +4,62 @@ Apple TV now opens a remote-friendly launcher with Game, Graphics, Fixes and Ext
 
 The Mac's launcher has four tabs. **General**: the game folder, full screen
 or a window (on a display with a notch, also the whole screen), vertical sync,
-a frame limit (off, 30, 60 or 120 fps), anti-aliasing (TAA, SMAA, MetalFX)
+a frame limit (off, 30, 60 or 120 fps), frame generation (below),
+anti-aliasing (TAA, SMAA, MetalFX)
 with the MetalFX resolution and sharpening, the console gamma (off, the
 Xbox 360's or the PS3's contrast), the performance overlay,
 skipping the logo screens, continuing the last save, the game's language,
 mods (**Open Mods Folder**) and the saves' folder (**Open Saves Folder**).
 **Extras**: this port's own additions, the episodes, turn indicators, pad
-icons, the DualSense's triggers and light bar, phone cheats and full damage,
-each off until you turn it on, and the episodes' radio songs kept to their
-own episode and Spatial Audio, on. Local achievements are off until you
+icons, the DualSense's triggers and light bar, the radio's song on screen,
+phone cheats and full damage, each off until you turn it on, and the
+episodes' radio songs kept to their own episode and Spatial Audio, on. Local achievements are off until you
 turn them on. The list and the toast style are on the **Achievements** tab.
 **Advanced**: shadow and reflection resolution, field of view, fast loading,
 **Combat** (stun punch and executions on anyone), then every fix below, each
 a switch. Most fixes follow FusionFix's and ZolikaPatch's (by what they do;
 their code is not used), some are this port's own.
 
+**MetalFX resolution** (with MetalFX or SMAA + MetalFX spatial
+anti-aliasing): the share of the screen the scene is drawn at before
+MetalFX scales it up, native, 67, 58 or 50%, or **Custom…**: a slider and a
+field beside the list for any whole percent from 50 to 100 (85% at first).
+
 On the iPad and iPhone the settings screen has the same in sections: **Game**
 (touch controls, continuing the last save, skipping the start screens, the
 game's language, mods, fast loading, stun punch and executions on anyone), **Extras**, **Graphics**
 (resolution, anti-aliasing, sharpening, console gamma, frame limit, shadows, reflections, field of view,
 the performance overlay) and **Fixes**.
+
+**Frame generation** (macOS 26 or newer, on a GPU with MetalFX frame
+interpolation, Apple M1 included): MetalFX makes a frame between every two
+the game draws. The game is held to half the display's refresh rate (30 fps
+on a 60 Hz screen) and shown at the full rate (60 fps), vertical sync on; the
+launcher greys the vertical sync and frame limit choices then. The HUD is
+not interpolated: each frame's HUD is put over the frame made before it.
+The camera's motion comes from the scene's depth, refined where things move
+on their own (cars, people). **Balanced** makes the in-between frames at up
+to 1440×900 and filters them up (on an M1 about 8 ms of GPU time a frame);
+**full resolution** makes them at the game's resolution (about 14 ms at
+1920×1200). The game's own frame has to fit in what is left of two
+refreshes (33 ms at 60 Hz), so on an M1 keep the game's resolution at about
+1920×1200 or use MetalFX's resolution below native. The frames are shown a
+refresh later than without it. **Lower latency** (a checkbox under it)
+queues 2 frames ahead of the display instead of 3: about a refresh less
+delay (on an M1 at 60 Hz, 93 → 75 ms from a frame to the display), but the
+CPU and GPU overlap less, so it needs spare GPU time: outdoors at 1920×1200,
+with the GPU busy about 26 ms a frame, the game fell from 30 to 24 fps,
+unevenly. Off by default.
+
+For testing, the runtime reads `RECOMP_FRAMEGEN` (`metalfx`, `metalfx-full`
+or `off`), `RECOMP_FRAMEGEN_SCALE` (0.25–1, or `auto`),
+`RECOMP_FRAMEGEN_REFINE=0` (the camera's motion alone),
+`RECOMP_FRAMEGEN_DEBUG` (`hud`: the HUD's pixels tinted; `made`: only the
+made frames shown), `RECOMP_FRAMEGEN_DUMP=<folder>` with
+`RECOMP_FRAMEGEN_DUMP_EVERY=<n>` (a made frame and its inputs as PNGs) and
+`RECOMP_FRAMEGEN_EVAL=1` (frames made again from the frames around them and
+compared with them: PSNR in the log; with `RECOMP_FRAMEGEN_LIMIT=30` for
+evenly spaced frames).
 
 **Pad icons** need the other pads' button pictures, which the game does not
 have: the update folder's `update/pc/textures/buttons_360.wtd` must hold,
@@ -76,6 +112,14 @@ little cool (red 0.90, blue 1.12), which balances the warm sunlight that
 `natural` leaves yellow. Nothing else changes: desaturation, gamma and the
 light's own colours stay the game's.
 
+**Now playing**: in a vehicle, the song on the radio and its artist show at
+the top of the screen, under the station's name, for six seconds when you get
+in, retune, or the station moves on to another song. The name is the
+one ZiT texts you (`TM_82_` and the track's id in the language's text), so it
+comes in the game's language and font; the DJs, the adverts and the talk
+stations show nothing. `GTAIV_NOW_PLAYING_LOG=1` logs each track id read and
+its text.
+
 **Spatial Audio** (the Mac, on by default): the game's own 5.1 sound,
 placed around your head. The game is told it has 5.1 speakers and mixes
 its sound into six channels, as it does on a PC with a surround system: a
@@ -100,7 +144,7 @@ Audio in Control Center) and have no switch for it.
 <summary>All fixes and options</summary>
 
 <!-- fixes:begin -->
-109 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
+110 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
 
 #### High frame rates
 
@@ -256,6 +300,7 @@ This port's own additions, on the launcher's Extras tab (a section of their own 
 | Turn indicators by hand: [ and ] or bumpers, both for hazards (needs Turn indicators) | off |
 | Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand) | off |
 | Pad icons: PlayStation, Xbox One and Switch buttons on screen, for the first connected pad (needs their textures in the update folder) | off |
+| Now playing: in a vehicle, the song and artist on the radio (as ZiT names them) on screen when you get in, retune or the song changes | off |
 | DualSense: adaptive triggers when driving and with a gun in hand, light bar flashes red and blue while wanted | off |
 | Spatial Audio: the game's 5.1 sound around your head, with head tracking on AirPods | on |
 | Phone cheats: beta gloves (458-555-0100), beta hair (288-555-0100) | off |

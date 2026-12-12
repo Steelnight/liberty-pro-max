@@ -91,6 +91,7 @@ using namespace hook;
 
 void f_007BEF90_lifted(Ctx& c);
 void f_008A3880_lifted(Ctx& c);
+bool KoreanPatchActive();
 
 namespace {
 
@@ -292,7 +293,13 @@ void f_008A3880(Ctx& c) {
     c.eax = name;
     return;
   }
-  if (!Russian()) return;
+  if (!Russian()) {
+    if (KoreanPatchActive() && !Rd8(self + kTextJapanese)) {
+      const uint32_t lang = ask ? LookupAnswer() : Rd32(kLanguage);
+      if (lang == language::kAmerican || lang > 4) Wr8(self + kTextRegion, 'j');
+    }
+    return;
+  }
   const uint32_t lang = ask ? RussianAnswer() : Rd32(kLanguage);
   if (lang != language::kRussian || Rd8(self + kTextJapanese)) return;
   static const uint32_t name = [] {
@@ -314,7 +321,7 @@ void hook_008A3E02(Ctx& c) {
     Wr8(kJapaneseFlag, 1);
     return;
   }
-  Wr8(c.esi + kTextRegion, Russian() ? 'r' : 'e');
+  Wr8(c.esi + kTextRegion, Russian() ? 'r' : KoreanPatchActive() ? 'j' : 'e');
 }
 
 // SETTINGS.CFG read (007C70D0), after either of its copies into the

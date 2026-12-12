@@ -34,7 +34,7 @@ const Fix* Find(NSString* key) {
 void TestExtras() {
   NSArray<NSString*>* want = @[
     @"Episodes", @"EpisodeRadioOwn", @"TurnIndicators", @"TurnIndicatorsManual", @"RouteIndicators", @"PadIcons",
-    @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
+    @"NowPlaying", @"PadFeedback", @"PhoneCheats", @"PlayerFullDamage", @"Achievements"
   ];
   const Fix* spatial = Find(@"SpatialAudio");
   EXPECT(spatial && spatial->extra && spatial->on && !spatial->hidden);
@@ -164,6 +164,51 @@ void TestConsoleGamma() {
   [d removePersistentDomainForName:@"launcher_options_test.gamma"];
 }
 
+// MetalFX's resolution: the codes stored by earlier versions keep their
+// scales (0-3), the list ordered by size with every code once, and
+// RECOMP_RENDER_SCALE set from the code; 4 the player's own percent.
+void TestMetalFXScales() {
+  EXPECT(std::strcmp(RenderScaleFor(0), "1.0") == 0);
+  EXPECT(std::strcmp(RenderScaleFor(1), "0.67") == 0);
+  EXPECT(std::strcmp(RenderScaleFor(2), "0.58") == 0);
+  EXPECT(std::strcmp(RenderScaleFor(3), "0.5") == 0);
+  EXPECT(std::strcmp(RenderScaleFor(42), "1.0") == 0);
+  EXPECT(kMetalFXCustomScale == 4);
+  double last = 2;
+  NSMutableSet* codes = [NSMutableSet set];
+  for (const MetalFXScaleChoice& c : kMetalFXScales) {
+    EXPECT(std::atof(c.scale) < last);
+    last = std::atof(c.scale);
+    [codes addObject:@(c.code)];
+  }
+  EXPECT(codes.count == std::size(kMetalFXScales));
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.metalfx"];
+  [d removePersistentDomainForName:@"launcher_options_test.metalfx"];
+  RegisterDefaults(d);
+  for (NSInteger aa : {2, 4})
+    for (const MetalFXScaleChoice& c : kMetalFXScales) {
+      [d setInteger:aa forKey:kAntiAliasingKey];
+      [d setInteger:c.code forKey:kMetalFXScaleKey];
+      unsetenv("RECOMP_RENDER_SCALE");
+      ApplyOptions(d);
+      const char* got = std::getenv("RECOMP_RENDER_SCALE");
+      EXPECT(got && std::strcmp(got, c.scale) == 0);
+    }
+  // The player's own: 85% by default, whole percents within 50-100.
+  EXPECT([d integerForKey:kMetalFXCustomScaleKey] == 85);
+  [d setInteger:4 forKey:kAntiAliasingKey];
+  [d setInteger:kMetalFXCustomScale forKey:kMetalFXScaleKey];
+  for (auto [percent, want] : {std::pair<NSInteger, const char*>{85, "0.85"}, {72, "0.72"}, {100, "1.00"},
+                               {50, "0.50"}, {20, "0.50"}, {140, "1.00"}}) {
+    [d setInteger:percent forKey:kMetalFXCustomScaleKey];
+    ApplyOptions(d);
+    const char* got = std::getenv("RECOMP_RENDER_SCALE");
+    EXPECT(got && std::strcmp(got, want) == 0);
+  }
+  for (const MetalFXScaleChoice& c : kMetalFXScales) EXPECT(c.code != kMetalFXCustomScale);
+  [d removePersistentDomainForName:@"launcher_options_test.metalfx"];
+}
+
 // The colour filter: unset by default (the game's, or natural with ray
 // tracing, the game decides), natural and cool when chosen.
 void TestColourFilter() {
@@ -184,6 +229,37 @@ void TestColourFilter() {
   ApplyOptions(d);
   EXPECT(std::getenv("GTAIV_COLOUR_FILTER") && std::strcmp(std::getenv("GTAIV_COLOUR_FILTER"), "cool") == 0);
   [d removePersistentDomainForName:@"launcher_options_test.colour"];
+}
+
+// Frame generation: off by default and written always (a value from the
+// shell does not reach the game with it off); lower latency sets 2 frames
+// in flight, only with frame generation on (otherwise the runtime's own).
+void TestFrameGen() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.framegen"];
+  [d removePersistentDomainForName:@"launcher_options_test.framegen"];
+  RegisterDefaults(d);
+  EXPECT([kFrameGenKey isEqualToString:@"FrameGeneration"]);
+  EXPECT([kFrameGenLowLatencyKey isEqualToString:@"FrameGenerationLowLatency"]);
+  EXPECT([d integerForKey:kFrameGenKey] == 0);
+  EXPECT(![d boolForKey:kFrameGenLowLatencyKey]);
+  const char* want[] = {"off", "metalfx", "metalfx-full"};
+  for (NSInteger mode = 0; mode < 3; mode++)
+    for (BOOL low : {NO, YES}) {
+      [d setInteger:mode forKey:kFrameGenKey];
+      [d setBool:low forKey:kFrameGenLowLatencyKey];
+      setenv("RECOMP_FRAMEGEN", "stale", 1);
+      unsetenv("RECOMP_FRAMES_IN_FLIGHT");
+      unsetenv("GTAIV_FPS_REPORT");
+      ApplyOptions(d);
+      const char* got = std::getenv("RECOMP_FRAMEGEN");
+      EXPECT(got && std::strcmp(got, want[mode]) == 0);
+      const char* in_flight = std::getenv("RECOMP_FRAMES_IN_FLIGHT");
+      EXPECT(mode && low ? in_flight && std::strcmp(in_flight, "2") == 0 : in_flight == nullptr);
+      EXPECT(mode ? std::getenv("GTAIV_FPS_REPORT") != nullptr : std::getenv("GTAIV_FPS_REPORT") == nullptr);
+    }
+  EXPECT(std::strcmp(FrameGenFor(9), "off") == 0);
+  unsetenv("RECOMP_FRAMEGEN");
+  [d removePersistentDomainForName:@"launcher_options_test.framegen"];
 }
 
 bool Has(NSArray* a, NSString* k) { return [a containsObject:k]; }
@@ -362,8 +438,10 @@ int main() {
     TestClearedOnce();
     TestSharpening();
     TestConsoleGamma();
+    TestMetalFXScales();
     TestBloomOwnership();
     TestColourFilter();
+    TestFrameGen();
     TestEpisodesNote();
     TestTvDefaults();
     TestLauncherLanguage();
