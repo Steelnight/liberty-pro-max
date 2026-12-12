@@ -288,30 +288,43 @@ inline void LoadWebTable(State& st, const std::string& ini_rel_dir) {
   std::ifstream in(web_host, std::ios::binary | std::ios::ate);
   if (!in) return;
   const size_t sz = static_cast<size_t>(in.tellg());
-  in.seekg(0);
   if (sz < 8) return;
-  std::vector<uint8_t> buf(sz);
-  if (!in.read(reinterpret_cast<char*>(buf.data()), sz)) return;
-  if (std::memcmp(buf.data(), "KPW1", 4) != 0) return;
-
+  // The 8-byte header first: magic, size cap and the entries table are
+  // validated before the file is read whole, so a huge crafted file
+  // never reaches the allocation below (inside call_once, a bad_alloc
+  // there would terminate the game).
+  in.seekg(0);
+  uint8_t header[8];
+  if (!in.read(reinterpret_cast<char*>(header), sizeof(header))) return;
   uint32_t count = 0;
-  std::memcpy(&count, buf.data() + 4, 4);
+  std::memcpy(&count, header + 4, 4);
+  if (!gtaiv_korean_patch::WebTableHeaderOk(std::memcmp(header, "KPW1", 4) == 0, sz, count)) return;
+
   const size_t table_bytes = size_t(count) * 16u;
-  if (8u + table_bytes > sz) return;
+  std::vector<uint8_t> buf(sz);
+  in.seekg(0);
+  if (!in.read(reinterpret_cast<char*>(buf.data()), sz)) return;
 
   const size_t pool_off = 8u + table_bytes;
+  // WebTableHeaderOk bounds sz (and so this difference) far below 2^32.
   const uint32_t pool_len = static_cast<uint32_t>(sz - pool_off);
-  const gaddr guest_pool = KpGuestCopy(buf.data() + pool_off, pool_len);
+  const uint8_t* pool = buf.data() + pool_off;
+  const gaddr guest_pool = KpGuestCopy(pool, pool_len);
   if (!guest_pool) return;
 
-  st.web_entries.resize(count);
+  std::vector<WebEntry> kept;
+  kept.reserve(count);
   for (uint32_t i = 0; i < count; ++i) {
     const uint8_t* p = buf.data() + 8 + size_t(i) * 16;
-    WebEntry& e = st.web_entries[i];
+    WebEntry e;
     std::memcpy(&e.hash, p, 8);
     std::memcpy(&e.offset, p + 8, 4);
     std::memcpy(&e.len, p + 12, 4);
+    // Drop entries outside the pool and non-blank entries with no
+    // terminator in their own bytes: the guest would read past them.
+    if (gtaiv_korean_patch::WebEntryKeep(pool, e.offset, e.len, pool_len)) kept.push_back(e);
   }
+  st.web_entries = std::move(kept);
   st.web_pool_guest = guest_pool;
   st.web_pool_size = pool_len;
 }

@@ -33,4 +33,33 @@ inline bool WebEntryInPool(uint32_t offset, uint32_t len, uint32_t pool_size) {
   return offset < pool_size && len <= pool_size - offset;
 }
 
+// The largest KoreanPatch_web.dat loaded whole into memory.
+constexpr uint64_t kWebTableMaxBytes = 64ull * 1024 * 1024;
+
+// Whether a KPW1 file of `file_size` bytes declaring `count` entries can
+// be loaded: the magic, a generous size cap, and the entries table
+// inside the file, all checked before the file is read whole (a huge
+// crafted file must not reach the allocation). The pool left over must
+// also fit the uint32_t it is stored as.
+inline bool WebTableHeaderOk(bool magic_ok, uint64_t file_size, uint32_t count) {
+  if (!magic_ok || file_size < 8 || file_size > kWebTableMaxBytes) return false;
+  const uint64_t table_bytes = uint64_t(count) * 16u;
+  if (table_bytes > file_size - 8) return false;
+  return file_size - 8 - table_bytes <= 0xFFFF'FFFFull;
+}
+
+// Whether an entry loaded from the pool can be kept: it must lie in the
+// pool, and a non-blank entry needs a terminator inside its own bytes
+// (the guest reads the string at its offset as a C string, past the
+// entry's len if none is there). A blank (zero-length) entry is kept as
+// the hook leaves it: the hook itself checks the byte at its offset is
+// the terminator it points at.
+inline bool WebEntryKeep(const uint8_t* pool, uint32_t offset, uint32_t len, uint32_t pool_size) {
+  if (!WebEntryInPool(offset, len, pool_size)) return false;
+  if (len == 0) return true;
+  for (uint32_t i = 0; i < len; ++i)
+    if (pool[offset + i] == 0) return true;
+  return false;
+}
+
 }  // namespace gtaiv_korean_patch
