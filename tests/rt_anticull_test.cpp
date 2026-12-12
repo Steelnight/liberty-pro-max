@@ -114,6 +114,10 @@ int main() {
     down_at(18.0f, down);
     Check(std::fabs(ac::ShadowReach(down) - 120.0f) < 5.0f,
           "shadow reach: a sun 18 degrees high gives about the old fixed 120 m (40 m / tan(18) ~ 123 m)");
+    down_at(10.0f, down);
+    Check(std::fabs(ac::ShadowReach(down) - 227.0f) < 5.0f,
+          "shadow reach: a sun 10 degrees high gives 227 m, off the clamp floor (40 m / tan(10) ~ 227 m; a "
+          "constant 120 m or the inverted 40 m x tan(10) would not)");
     down_at(5.0f, down);
     Check(ac::ShadowReach(down) == ac::kShadowReachMax,
           "shadow reach: a sun 5 degrees high gives much more, clamped at 400 m (40 m / tan(5) ~ 457 m)");
