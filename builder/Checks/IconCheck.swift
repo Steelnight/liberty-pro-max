@@ -11,7 +11,7 @@ struct IconCheck {
   static func main() async throws {
     let args = CommandLine.arguments
     if args.count == 1 {
-      try damaged()
+      try await damaged()
       print("PASS: damaged .wtd files throw instead of trapping")
       return
     }
@@ -61,7 +61,7 @@ struct IconCheck {
 
   /// Malformed .wtd files must throw (the caller keeps the default icon),
   /// never trap: every offset in texture() is checked before it indexes.
-  static func damaged() throws {
+  static func damaged() async throws {
     let fm = FileManager.default
     let dir = fm.temporaryDirectory.appendingPathComponent("IconCheck-damaged")
     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -113,6 +113,43 @@ struct IconCheck {
       guard threw else { throw Failure("damaged case \(name): texture() did not throw") }
       print("ok: \(name) throws")
     }
+
+    // A tall, narrow leader glyph in otherwise valid content: scaling it
+    // to the plate's width makes it far taller than the canvas, so
+    // make() must throw (keeping the default icon), not trap in paste.
+    let game = dir.appendingPathComponent("TallNarrowGame", isDirectory: true)
+    let texDir = game.appendingPathComponent("pc/textures", isDirectory: true)
+    try fm.createDirectory(at: texDir, withIntermediateDirectories: true)
+    try Data(tallNarrowWtd()).write(to: texDir.appendingPathComponent("loadingscreens.wtd"))
+    var threw = false
+    do {
+      _ = try await AppIcon.make(game: game, in: dir.appendingPathComponent("TallNarrowOut"))
+    } catch {
+      threw = true
+    }
+    guard threw else { throw Failure("tall narrow glyph: make() did not throw") }
+    print("ok: tall narrow glyph throws")
+  }
+
+  // A 512x512 DXT1 logo, black except a white vertical bar 4 pixels wide
+  // and 112 tall inside the IV box (x 380-383, y 316-427): the glyph the
+  // icon pipeline keeps is that tall, narrow bar.
+  static func tallNarrowWtd() -> [UInt8] {
+    var graphics = [UInt8](repeating: 0, count: 128 * 128 * 8)
+    for by in 0..<128 {
+      for bx in 0..<128 {
+        let b = (by * 128 + bx) * 8
+        graphics[b] = 0xFF; graphics[b + 1] = 0xFF  // colour 0 white, colour 1 black
+        var indices: UInt32 = 0
+        for p in 0..<16 {
+          let x = bx * 4 + p % 4, y = by * 4 + p / 4
+          let white = x >= 380 && x < 384 && y >= 316 && y < 428
+          if !white { indices |= 1 << (2 * p) }  // index 1 (black); white is index 0
+        }
+        for k in 0..<4 { graphics[b + 4 + k] = UInt8((indices >> (8 * k)) & 0xFF) }
+      }
+    }
+    return wtd(system: entrySystem(namePtr: 0x5000_0100, w: 512, h: 512), graphics: graphics)
   }
 
   // Raw deflate stored blocks, as texture() reads them from offset 14

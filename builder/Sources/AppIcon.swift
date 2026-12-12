@@ -146,6 +146,9 @@ enum AppIcon {
     let size = 1024
     let gw = Int(Double(size) * 0.68)
     let gh = Int(Double(glyph.height) * Double(gw) / Double(glyph.width))
+    // A tall, narrow glyph would paste at a negative offset (and resize
+    // to an enormous height): damaged content, not a trap.
+    guard gh <= size else { throw Failure("The letters do not fit the icon.") }
     var art = Raster(width: size, height: size, pixels: [UInt8](repeating: 0, count: size * size * 4))
     for i in stride(from: 3, to: art.pixels.count, by: 4) { art.pixels[i] = 255 }
     paste(lanczos(glyph, width: gw, height: gh), into: &art, x: (size - gw) / 2, y: (size - gh) / 2)
