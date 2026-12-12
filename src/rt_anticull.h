@@ -135,6 +135,22 @@ inline bool KeptShadow(const float planes[24], const float p[3], float radius, c
   return true;
 }
 
+// The frustum-plane cache's stamp (native.cpp PlanesFor, which does the
+// 24 guest reads on a miss): a hit is the same viewport in the same
+// frame (the counter at [0x010FCC30] SunToward uses). Planes change
+// once per view per frame, so every later candidate of that view/frame
+// reuses them instead of re-reading 24 floats.
+struct PlaneStamp {
+  uint32_t vp = 0, frame = 0;
+  bool valid = false;
+  bool Hit(uint32_t vp_now, uint32_t frame_now) const { return valid && vp == vp_now && frame == frame_now; }
+  void Store(uint32_t vp_now, uint32_t frame_now) {
+    vp = vp_now;
+    frame = frame_now;
+    valid = true;
+  }
+};
+
 // What 004151B0 answers for a kept sphere: 1 with the out pointer (plane
 // 0's value written there as the game does), 2 without.
 inline uint32_t KeptAnswer(bool has_out) { return has_out ? 1u : 2u; }

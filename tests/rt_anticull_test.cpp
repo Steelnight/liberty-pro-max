@@ -108,6 +108,19 @@ int main() {
               !ac::KeptStatic(cam, at300, 5.0f) && !ac::KeptStatic(cam, at600, 5.0f, 40.0f),
           "static: within 500 m, kept when over 13 m high (gta4-rtx's far height), not lower, not unknown, not past 500 m");
   }
+  {
+    // The plane-cache stamp (rt_anticull.h PlaneStamp, native.cpp
+    // PlanesFor's hit decision): invalid misses, the stored (viewport,
+    // frame) hits, another viewport or another frame misses.
+    ac::PlaneStamp stamp;
+    Check(!stamp.Hit(0x1000, 7), "plane stamp: an invalid stamp misses");
+    stamp.Store(0x1000, 7);
+    Check(stamp.Hit(0x1000, 7), "plane stamp: the stored viewport and frame hit");
+    Check(!stamp.Hit(0x1004, 7), "plane stamp: another viewport misses");
+    Check(!stamp.Hit(0x1000, 8), "plane stamp: another frame misses");
+    stamp.Store(0x1004, 8);
+    Check(stamp.Hit(0x1004, 8) && !stamp.Hit(0x1000, 7), "plane stamp: storing again hits the new (viewport, frame) only");
+  }
   if (failures) return 1;
   std::puts("anticull: ok");
   return 0;

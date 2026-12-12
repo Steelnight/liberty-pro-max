@@ -562,17 +562,14 @@ bool SunToward(float toward[3]) {
 // of that view/frame would otherwise re-read them from guest memory.
 // Stamped with the same frame counter SunToward uses, keyed by viewport.
 struct PlaneCache {
-  uint32_t vp = 0, frame = 0;
+  gtaiv_anticull::PlaneStamp stamp;
   float planes[24] = {};
-  bool valid = false;
 };
 const float* PlanesFor(uint32_t vp) {
   thread_local PlaneCache cache;
   const uint32_t now = native::Rd<uint32_t>(0x010FCC30);
-  if (!cache.valid || cache.vp != vp || cache.frame != now) {
-    cache.valid = true;
-    cache.vp = vp;
-    cache.frame = now;
+  if (!cache.stamp.Hit(vp, now)) {
+    cache.stamp.Store(vp, now);
     for (int k = 0; k < 24; k++)
       cache.planes[k] = native::F(native::Rd<uint32_t>(vp + gtaiv_anticull::kPlanes + 4 * uint32_t(k)));
   }
