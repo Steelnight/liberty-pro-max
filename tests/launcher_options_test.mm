@@ -231,6 +231,33 @@ void TestColourFilter() {
   [d removePersistentDomainForName:@"launcher_options_test.colour"];
 }
 
+// The Mac frame limit: each choice sets GTAIV_FPS_LIMIT, and Off unsets
+// it (a value from the shell must not reach the game).
+void TestFrameLimit() {
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.framelimit"];
+  [d removePersistentDomainForName:@"launcher_options_test.framelimit"];
+  RegisterDefaults(d);
+  EXPECT([kFrameLimitKey isEqualToString:@"FrameLimit"]);
+  EXPECT([d integerForKey:kFrameLimitKey] == 0);
+  const char* want[] = {nullptr, "30", "60", "120"};
+  for (NSInteger mode = 0; mode < 4; mode++) {
+    [d setInteger:mode forKey:kFrameLimitKey];
+    setenv("GTAIV_FPS_LIMIT", "stale", 1);
+    ApplyOptions(d);
+    const char* got = std::getenv("GTAIV_FPS_LIMIT");
+    EXPECT(want[mode] ? got && std::strcmp(got, want[mode]) == 0 : got == nullptr);
+  }
+  [d setInteger:9 forKey:kFrameLimitKey];
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_FPS_LIMIT") && std::strcmp(std::getenv("GTAIV_FPS_LIMIT"), "120") == 0);
+  [d setInteger:-1 forKey:kFrameLimitKey];
+  setenv("GTAIV_FPS_LIMIT", "stale", 1);
+  ApplyOptions(d);
+  EXPECT(std::getenv("GTAIV_FPS_LIMIT") == nullptr);
+  unsetenv("GTAIV_FPS_LIMIT");
+  [d removePersistentDomainForName:@"launcher_options_test.framelimit"];
+}
+
 // Frame generation: off by default and written always (a value from the
 // shell does not reach the game with it off); lower latency sets 2 frames
 // in flight, only with frame generation on (otherwise the runtime's own).
@@ -501,6 +528,7 @@ int main() {
     TestMetalFXScales();
     TestBloomOwnership();
     TestColourFilter();
+    TestFrameLimit();
     TestFrameGen();
     TestNetworkPlay();
     TestEpisodesNote();

@@ -510,10 +510,13 @@ void ApplyOptions(NSUserDefaults* d, NSInteger frameGenMode = -1) {
     case 2: setenv("GTAIV_VSYNC", "0", 1); break;
     default: unsetenv("GTAIV_VSYNC"); break;
   }
-  // At most this many frames a second (the runtime's limiter); off, the
-  // variable is left as it is.
+  // At most this many frames a second (the runtime's limiter). Always
+  // written, so that with Off a value from the shell does not reach the
+  // game.
   if (const int limit = kMacFrameLimits[std::clamp<NSInteger>([d integerForKey:kFrameLimitKey], 0, 3)])
     setenv("GTAIV_FPS_LIMIT", std::to_string(limit).c_str(), 1);
+  else
+    unsetenv("GTAIV_FPS_LIMIT");
   // The Metal renderer (its anti-aliasing, upscalers and fixes): without
   // GTAIV_GFX the runtime takes its generic SDL GPU path, much slower.
   setenv("GTAIV_GFX", "metal", 0);

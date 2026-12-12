@@ -582,7 +582,11 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     [self.metalfxScale.menu addItem:separator];
     [self.metalfxScale addItemWithTitle:@"Custom…"];
     self.metalfxScale.lastItem.tag = kMetalFXCustomScale;
-    if (![self.metalfxScale selectItemWithTag:[d integerForKey:kMetalFXScaleKey]]) [self.metalfxScale selectItemAtIndex:0];
+    // A stored code outside 0...kMetalFXCustomScale (e.g. -1, the
+    // separator's tag) must not be selected: fall back to the first item.
+    const NSInteger storedScale = [d integerForKey:kMetalFXScaleKey];
+    if (storedScale < 0 || storedScale > kMetalFXCustomScale || ![self.metalfxScale selectItemWithTag:storedScale])
+      [self.metalfxScale selectItemAtIndex:0];
     self.metalfxScale.target = self;
     self.metalfxScale.action = @selector(metalfxScaleChanged:);
     const NSInteger percent = std::clamp([d integerForKey:kMetalFXCustomScaleKey], kMetalFXCustomPercent[0],
