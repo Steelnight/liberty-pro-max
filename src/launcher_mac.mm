@@ -1256,7 +1256,18 @@ void RunLauncherIfWanted(int argc, char** argv) {
 
     const bool option = (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
     if ([d boolForKey:kSkipKey] && HasGame(folder) && !option) {
-      Launch(folder, d, args);
+      NSError* launchError = nil;
+      if (!Launch(folder, d, args, &launchError)) {
+        // No window yet on this path: make the application so the failure
+        // is told to the player, not only to stderr.
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp activateIgnoringOtherApps:YES];
+        NSAlert* a = [NSAlert new];
+        a.messageText = @"The game could not be started.";
+        a.informativeText = launchError.localizedDescription;
+        [a runModal];
+      }
       std::exit(1);
     }
 
@@ -1319,9 +1330,10 @@ void RunLauncherIfWanted(int argc, char** argv) {
     [l.window orderOut:nil];
     NSError* launchError = nil;
     if (!Launch(l.folder, d, args, &launchError)) {
+      [NSApp activateIgnoringOtherApps:YES];
       NSAlert* a = [NSAlert new];
       a.messageText = @"The game could not be started.";
-      a.informativeText = launchError ? launchError.localizedDescription : @(std::strerror(errno));
+      a.informativeText = launchError.localizedDescription;
       [a runModal];
     }
     std::exit(1);
