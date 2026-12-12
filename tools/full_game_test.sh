@@ -59,16 +59,23 @@ for v in llvm@23 llvm@22 llvm; do
   fi
 done
 
-say "configure + build lifter/runtime/tests"
+say "configure + build lifter"
 cmake --preset release -DGTAIV_TESTS=ON "${llvm_args[@]}"
-cmake --build --preset release
+cmake --build --preset release --target recomp_lift
 
 if [ "$skip_lift" = 0 ]; then
+  # A failed x86n.py run leaves zero-byte .inc files that poison the next
+  # build (native.cpp includes them); clear empties so the lift rewrites all.
+  find generated/native -size 0 -delete 2>/dev/null || true
   say "lift the real GTAIV.exe (tools/lift.sh)"
   tools/lift.sh
-  say "build the game"
-  cmake --build --preset release
 fi
+if [ "$skip_lift" = 0 ] && find generated/native -name '*.inc' -size 0 | grep -q .; then
+  die "lift left empty .inc files (x86n.py refusals?): $(find generated/native -size 0 | head -3)"
+fi
+
+say "build the game + tests"
+cmake --build --preset release
 [ -x out/build/release/gtaiv ] || die "no out/build/release/gtaiv after build"
 
 say "ctest with GTAIV_GAME_DIR (real-shader halves must run, not skip)"
