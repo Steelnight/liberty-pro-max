@@ -8,49 +8,43 @@ enum Main {
   static func main() {
     // Builder --build GAME_FOLDER [--patch INSTALLER] [--radio FILE] runs without the
     // window, its log on stdout (for testing the kit); exit status 0 when
-    // the app was installed.
+    // the app was installed, 1 when the build failed or stopped, 2 for a
+    // malformed invocation or a not-ready setup (BuilderArgs, Engine.headless).
     let args = CommandLine.arguments
     setvbuf(stdout, nil, _IOLBF, 0)  // the windowless modes' log, line by line
-    if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {  // the window as a PNG (layout checks)
+    switch BuilderArgs.parse(args) {
+    case .snapshot(let url):  // the window as a PNG (layout checks)
       Task { @MainActor in
         let r = ImageRenderer(content: ContentView().environmentObject(Engine()).frame(width: 620)
           .background(Color(nsColor: .windowBackgroundColor)))
         r.scale = 2
+        var ok = false
         if let img = r.nsImage, let tiff = img.tiffRepresentation,
            let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-          try? png.write(to: URL(fileURLWithPath: args[i + 1]))
+          do {
+            try png.write(to: url)
+            ok = true
+          } catch {
+            print("snapshot failed: \(error.localizedDescription)")
+          }
+        } else {
+          print("snapshot failed: nothing was rendered")
         }
-        exit(0)
+        exit(ok ? 0 : 1)
       }
       dispatchMain()
-    }
-    if let i = args.firstIndex(of: "--build"), i + 1 < args.count {
-      let patch = fileArgument("--patch", in: args)
-      let radio = fileArgument("--radio", in: args)
-      let fusionFix = fileArgument("--fusionfix", in: args)
-      if args.contains("--fusionfix") && fusionFix == nil {
-        print("Supply --fusionfix /path/to/GTAIV.EFLC.FusionFix.zip.")
-        exit(2)
-      }
-      if args.contains("--radio") && radio == nil {
-        print("Supply --radio data1.dat or --radio RADIO_RESTORATION.rpf.")
-        exit(2)
-      }
-      let options = RadioOptions(postCut: args.contains("--radio-post-cut"),
-                                 beta: args.contains("--radio-beta"), split: !args.contains("--radio-shared"))
+    case .build(let game, let patch, let radio, let fusionFix, let options):
       Task { @MainActor in
-        exit(await Engine.headless(game: URL(fileURLWithPath: args[i + 1]),
-                                   patch: patch, radio: radio, options: options, fusionFix: fusionFix))
+        exit(await Engine.headless(game: game, patch: patch, radio: radio,
+                                   options: options, fusionFix: fusionFix))
       }
       dispatchMain()
+    case .bad(let message):
+      print(message)
+      exit(2)
+    case .gui:
+      BuilderApp.main()
     }
-    BuilderApp.main()
-  }
-
-  private static func fileArgument(_ flag: String, in args: [String]) -> URL? {
-    guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1),
-          !args[index + 1].hasPrefix("--") else { return nil }
-    return URL(fileURLWithPath: args[index + 1])
   }
 }
 

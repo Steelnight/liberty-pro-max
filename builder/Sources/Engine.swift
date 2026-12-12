@@ -106,6 +106,16 @@ final class Engine: ObservableObject {
     ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("Liberty Pro Max Builder")
   nonisolated static let destination: String = ProcessInfo.processInfo.environment["BUILDER_DEST"] ?? "/Applications"
+
+  /// A fresh folder for one build, under the shared work root: two builds
+  /// (the window and a headless --build, or two headless ones) never share
+  /// generated/, obj/ or the staged app. The caller removes it at the end.
+  nonisolated static func makeBuildDir() throws -> URL {
+    let dir = work.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
   private var toolsTimer: Timer?
   private var toolsSince: Date?
   private var buildTask: Task<Void, Never>?
@@ -160,8 +170,15 @@ final class Engine: ObservableObject {
       if e.step != last { last = e.step; print("step: \(last)") }
       try? await Task.sleep(nanoseconds: 2_000_000_000)
     }
-    if let f = e.failure { print("FAILED: \(f)"); return 1 }
-    print("installed: \(e.built?.path ?? "?")")
+    // The exit status means "the app was installed": a build that stopped
+    // or was cancelled with no app is a failure, and a radio failure after
+    // the install is a warning on a successful run.
+    guard let built = e.built else {
+      print(e.failure.map { "FAILED: \($0)" } ?? "FAILED: the build stopped before installing anything")
+      return 1
+    }
+    print("installed: \(built.path)")
+    if let f = e.failure { print("warning: \(f)") }
     return 0
   }
 
@@ -291,7 +308,8 @@ final class Engine: ObservableObject {
   func again() { built = nil }
 
   private func runBuild(input: GameInput, patch: URL?, radio: RadioRequest?, fusionFix: URL?) async throws -> URL {
-    let work = Engine.work
+    let work = try Engine.makeBuildDir()
+    defer { try? FileManager.default.removeItem(at: work) }
     let gen = work.appendingPathComponent("generated")
     try FileManager.default.createDirectory(at: gen.appendingPathComponent("native"), withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: work.appendingPathComponent("obj"), withIntermediateDirectories: true)

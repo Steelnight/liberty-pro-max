@@ -1,0 +1,43 @@
+// The Builder's windowless arguments, parsed on their own (App.swift is
+// the window): a malformed --build/--snapshot is an error here (exit 2 in
+// App.swift), never a fall-through into the GUI nobody asked for.
+
+import Foundation
+
+enum BuilderArgs {
+  case gui
+  case snapshot(URL)
+  case build(game: URL, patch: URL?, radio: URL?, fusionFix: URL?, options: RadioOptions)
+  case bad(String)
+
+  static func parse(_ args: [String]) -> BuilderArgs {
+    func value(after i: Int) -> String? {
+      guard args.indices.contains(i + 1), !args[i + 1].hasPrefix("--") else { return nil }
+      return args[i + 1]
+    }
+    if let i = args.firstIndex(of: "--snapshot") {
+      guard let path = value(after: i) else { return .bad("Supply --snapshot /path/to/output.png.") }
+      return .snapshot(URL(fileURLWithPath: path))
+    }
+    if let i = args.firstIndex(of: "--build") {
+      guard let game = value(after: i) else { return .bad("Supply --build GAME_FOLDER.") }
+      func file(_ flag: String) -> URL? {
+        guard let j = args.firstIndex(of: flag), let path = value(after: j) else { return nil }
+        return URL(fileURLWithPath: path)
+      }
+      let fusionFix = file("--fusionfix")
+      if args.contains("--fusionfix"), fusionFix == nil {
+        return .bad("Supply --fusionfix /path/to/GTAIV.EFLC.FusionFix.zip.")
+      }
+      let radio = file("--radio")
+      if args.contains("--radio"), radio == nil {
+        return .bad("Supply --radio data1.dat or --radio RADIO_RESTORATION.rpf.")
+      }
+      let options = RadioOptions(postCut: args.contains("--radio-post-cut"),
+                                 beta: args.contains("--radio-beta"), split: !args.contains("--radio-shared"))
+      return .build(game: URL(fileURLWithPath: game), patch: file("--patch"), radio: radio,
+                    fusionFix: fusionFix, options: options)
+    }
+    return .gui
+  }
+}
