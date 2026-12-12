@@ -682,7 +682,7 @@ void f_004151B0(Ctx& c) {
         float toward[3];
         if (SunToward(toward)) {
           const float down[3] = {-toward[0], -toward[1], -toward[2]};
-          cast = ac::KeptShadow(PlanesFor(vp), p, radius, down);
+          cast = ac::KeptShadow(PlanesFor(vp), p, radius, down, ac::ShadowReach(down));
         }
       }
       if (Trace().on) {

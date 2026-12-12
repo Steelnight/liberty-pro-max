@@ -36,6 +36,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 
 namespace gtaiv_anticull {
@@ -119,17 +120,44 @@ inline bool MarkSquare(const float* poly, uint32_t n, float half, float out[8]) 
 // gone in the fifth as the lattice left the top of the view, more than
 // kNearAll away and not big enough for the static rule. A sphere is kept
 // when the capsule it sweeps along its shadow (the way the sun's light goes,
-// `down`, unit, over kShadowReach metres) is inside all six planes: for each
-// plane, a x + b y + c z + d + r + max(0, kShadowReach (a, b, c) . down) >= 0
-// (the same test as the game's, of the swept sphere; it is conservative as
-// the game's is). The sun's direction: the renderer's last traced one
-// (gfx::RtSunToward); none yet: no such keeping.
-inline constexpr float kShadowReach = 120.0f;  // metres: a shadow of a 40 m caster at a sun 18 degrees high
-inline bool KeptShadow(const float planes[24], const float p[3], float radius, const float down[3]) {
+// `down`, unit, over the reach ShadowReach gives for that sun) is inside
+// all six planes: for each plane, a x + b y + c z + d + r +
+// max(0, reach (a, b, c) . down) >= 0 (the same test as the game's, of the
+// swept sphere; it is conservative as the game's is). The sun's direction:
+// the renderer's last traced one (gfx::RtSunToward); none yet: no such
+// keeping.
+inline constexpr float kCasterHeight = 40.0f;     // metres: the caster the reach is tuned for
+inline constexpr float kShadowReachMin = 120.0f;  // metres: the former fixed reach, now the floor
+inline constexpr float kShadowReachMax = 400.0f;  // metres: bounded cost at a sun on the horizon
+inline constexpr float kShadowReach = kShadowReachMin;
+
+// How far a caster's shadow can land from it, for sunlight travelling along
+// unit `down` (down[1] negative while the sun is above the horizon): a
+// kCasterHeight caster's shadow is kCasterHeight / tan(elevation) long,
+// tan(elevation) = -down[1] / |down.xz|, i.e. 40 m at 18 degrees gives
+// ~123 m (the old fixed reach's tuning anchor). Clamped to
+// [kShadowReachMin, kShadowReachMax]: a high sun keeps at least the old
+// reach, a low sun reaches farther (the fixed reach culled the casters of
+// shadows at sunset) but not without bound. Guards: a non-finite `down`,
+// or one with (near) no horizontal part (the sun overhead, tan huge; the
+// vertical case has no usable shadow direction) takes the floor; a sun
+// at or below the horizon (down[1] >= 0, tan <= 0, the shadow formally
+// unbounded) takes the ceiling.
+inline float ShadowReach(const float down[3]) {
+  if (!std::isfinite(down[0]) || !std::isfinite(down[1]) || !std::isfinite(down[2])) return kShadowReachMin;
+  const float horiz = std::sqrt(down[0] * down[0] + down[2] * down[2]);
+  if (!(horiz >= 1.0e-6f)) return kShadowReachMin;
+  if (down[1] >= 0.0f) return kShadowReachMax;
+  const float reach = kCasterHeight * horiz / -down[1];
+  return reach < kShadowReachMin ? kShadowReachMin : reach > kShadowReachMax ? kShadowReachMax : reach;
+}
+
+inline bool KeptShadow(const float planes[24], const float p[3], float radius, const float down[3],
+                       float reach) {
   for (int k = 0; k < 6; k++) {
     const float* q = planes + 4 * k;
     const float along = q[0] * down[0] + q[1] * down[1] + q[2] * down[2];
-    const float v = q[0] * p[0] + q[1] * p[1] + q[2] * p[2] + q[3] + radius + (along > 0.0f ? kShadowReach * along : 0.0f);
+    const float v = q[0] * p[0] + q[1] * p[1] + q[2] * p[2] + q[3] + radius + (along > 0.0f ? reach * along : 0.0f);
     if (!(v >= 0.0f)) return false;  // (NaN: not kept)
   }
   return true;
