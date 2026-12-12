@@ -82,6 +82,7 @@ struct Atlas {
   // atlases themselves are immutable once GetState's one-time init ran.
   uint32_t tex = 0;
   bool compact = false;
+  bool has_glyphs = false;
   bool has_prop = false;
   int cols = 0;
   float cell = 0.0f;
@@ -119,6 +120,9 @@ struct State {
   // Guards the atlases' tex values and the scratch-slot setup in
   // LoadKoreanAtlases; never held across a call into the game.
   mutable std::mutex runtime_mu;
+  // Serializes LoadKoreanAtlases itself (its one shared guest scratch
+  // slot): held across its guest calls, taken by nothing else.
+  std::mutex load_mu;
 };
 
 inline uint32_t AtlasTex(const State& st, size_t i) {
@@ -247,8 +251,6 @@ inline void ParseIni(State& st, const std::string& host_path) {
         }
       } else if (k == "cols") {
         a.cols = std::atoi(v.c_str());
-        // A cols after the glyphs can undo the compact reading: recheck.
-        if (!gtaiv_korean_patch::CompactReady(a.cols, a.cell, a.cell_v)) a.compact = false;
       } else if (k == "cell") {
         a.cell = std::strtof(v.c_str(), nullptr);
       } else if (k == "cellv") {
@@ -264,10 +266,13 @@ inline void ParseIni(State& st, const std::string& host_path) {
           ++cell;
           p = next;
         }
-        if (gtaiv_korean_patch::CompactReady(a.cols, a.cell, a.cell_v)) a.compact = true;
+        a.has_glyphs = true;
       }
     }
   }
+  // Compact is judged once, with every key read: in any other order a
+  // later cols/cell could undo (or never make) the reading.
+  for (Atlas& a : st.atlases) a.compact = a.has_glyphs && gtaiv_korean_patch::CompactReady(a.cols, a.cell, a.cell_v);
 }
 
 inline void LoadWebTable(State& st, const std::string& ini_rel_dir) {
@@ -476,8 +481,18 @@ inline int MapAtlas(const State& st, uint8_t font, uint8_t sub, uint32_t glyph_c
 }
 
 inline void LoadKoreanAtlases(Ctx& c) {
+  // One load at a time, and never nested: the guest calls below run game
+  // code that can reach a load hook again, and the scratch slot is shared.
+  thread_local bool loading = false;
+  if (loading) return;
+  struct LoadingGuard {
+    ~LoadingGuard() { loading = false; }
+  };
+  loading = true;
+  LoadingGuard guard{};
   State& st = GetState();
   if (!st.enabled || st.atlases.empty()) return;
+  std::lock_guard<std::mutex> load_lock(st.load_mu);
   SetAtlasTex(st, 0, Rd32(kKpFontTableBase + 2 * kKpFontStride + kKpFontTexOffset));
   if (st.atlases.size() > 1) {
     // The mutex guards only this setup, copied out before any call into

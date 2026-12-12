@@ -27,9 +27,10 @@ inline bool GlyphCell(uint32_t mapped, int cols, int* col, int* row) {
   return true;
 }
 
-// Whether a web entry's [offset, offset+len) lies inside the pool.
+// Whether a web entry's [offset, offset+len) lies inside the pool. A
+// zero length is a blank entry pointing at a terminator in the pool.
 inline bool WebEntryInPool(uint32_t offset, uint32_t len, uint32_t pool_size) {
-  return len > 0 && offset < pool_size && len <= pool_size - offset;
+  return offset < pool_size && len <= pool_size - offset;
 }
 
 }  // namespace gtaiv_korean_patch

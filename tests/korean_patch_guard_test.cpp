@@ -26,10 +26,11 @@ bool GlyphCell() {
 }
 
 bool WebEntryInPool() {
-  // [offset, offset+len) inside a 100-byte pool; len 0 and overruns are out.
+  // [offset, offset+len) inside a 100-byte pool; overruns are out, a
+  // zero-length entry at a pool byte is in.
   const bool ok = kp::WebEntryInPool(0, 1, 100) && kp::WebEntryInPool(90, 10, 100) &&
-                  !kp::WebEntryInPool(90, 11, 100) && !kp::WebEntryInPool(100, 1, 100) &&
-                  !kp::WebEntryInPool(0, 0, 100) && !kp::WebEntryInPool(0, 1, 0);
+                  kp::WebEntryInPool(0, 0, 100) && !kp::WebEntryInPool(90, 11, 100) &&
+                  !kp::WebEntryInPool(100, 1, 100) && !kp::WebEntryInPool(0, 1, 0);
   std::printf("%s web entry must lie in the pool\n", ok ? "ok  " : "FAIL");
   return ok;
 }
