@@ -803,17 +803,6 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
   [adv cellForView:self.rayTracing].row.hidden = !rays;
   [adv cellForView:rayNote].row.hidden = !rays;
   self.generalGrid = grid;
-  // The lit scene's denoiser: on when GTAIV_RT_DENOISE=1 asks for it, else
-  // by default only under MetalFX upscaling with ray tracing on (at native
-  // resolution it costs about what the upscaler saves); an explicit '0'
-  // keeps it off. ApplyOptions fills the same default into the game's
-  // environment; without it ray tracing keeps the anti-aliasing and
-  // resolution chosen.
-  const char* dn = std::getenv("GTAIV_RT_DENOISE");
-  const bool upscaling = MetalFXUpscaling(self.antialiasing.indexOfSelectedItem, self.metalfxScale.selectedTag,
-                                          self.metalfxCustomPercent);
-  self.denoiser = rays && recomp::gfx::RtDenoiseSupported(MTLCreateSystemDefaultDevice()) &&
-                  ((dn && *dn == '1') || ((!dn || !*dn) && self.rayTracing.indexOfSelectedItem > 0 && upscaling));
   self.rayTracing.target = self;
   self.rayTracing.action = @selector(rayTracingChanged:);
   [self rayTracingChanged:nil];
@@ -1010,8 +999,18 @@ static NSString* DefaultPlayerName() {
 
 // Ray tracing on a GPU with MetalFX's denoiser: the denoiser takes the
 // anti-aliasing's place (the renderer replaces it), so its choices are off
-// and the note says why.
+// and the note says why. The denoiser itself, recomputed here from the
+// live choices (so changing them cannot leave it stale; ApplyOptions
+// re-derives the same from the stored choices at Play): on when
+// GTAIV_RT_DENOISE=1 asks for it, else by default only under MetalFX
+// upscaling with ray tracing on (at native resolution it costs about what
+// the upscaler saves); an explicit '0' keeps it off.
 - (void)rayTracingChanged:(id)sender {
+  const char* dn = std::getenv("GTAIV_RT_DENOISE");
+  const bool upscaling = MetalFXUpscaling(self.antialiasing.indexOfSelectedItem, self.metalfxScale.selectedTag,
+                                          self.metalfxCustomPercent);
+  self.denoiser = recomp::gfx::RtSupportedHere() && recomp::gfx::RtDenoiseSupported(MTLCreateSystemDefaultDevice()) &&
+                  ((dn && *dn == '1') || ((!dn || !*dn) && self.rayTracing.indexOfSelectedItem > 0 && upscaling));
   const BOOL replaced = self.denoiser && self.rayTracing.indexOfSelectedItem > 0;
   for (NSPopUpButton* p in @[ self.antialiasing, self.metalfxScale, self.sharpening ]) p.enabled = !replaced;
   self.metalfxCustom.enabled = self.metalfxCustomField.enabled = self.metalfxCustomUnit.enabled = !replaced;
@@ -1119,22 +1118,26 @@ static NSString* DefaultPlayerName() {
 // Sharpening follows TAA and MetalFX only: greyed with the others.
 - (void)antialiasingChanged:(id)sender {
   self.sharpening.enabled = SharpeningApplies(self.antialiasing.indexOfSelectedItem);
+  [self rayTracingChanged:nil];
 }
 
 // MetalFX's own resolution: its slider and field shown while it is chosen.
 - (void)metalfxScaleChanged:(id)sender {
   const BOOL hide = self.metalfxScale.selectedTag != kMetalFXCustomScale;
   for (NSView* v in @[ self.metalfxCustom, self.metalfxCustomField, self.metalfxCustomUnit ]) v.hidden = hide;
+  [self rayTracingChanged:nil];
 }
 
 // The slider and the field kept to the same whole percent.
 - (void)metalfxCustomSlid:(id)sender {
   self.metalfxCustomField.integerValue = std::lround(self.metalfxCustom.doubleValue);
+  [self rayTracingChanged:nil];
 }
 
 - (void)metalfxCustomTyped:(id)sender {
   self.metalfxCustom.doubleValue = double(self.metalfxCustomPercent);
   self.metalfxCustomField.integerValue = self.metalfxCustomPercent;
+  [self rayTracingChanged:nil];
 }
 
 // The percent the field holds (the slider's if it holds none), in range.
