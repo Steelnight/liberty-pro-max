@@ -62,9 +62,12 @@
 // of the shadowed shaders. Another variant, ps10, ps11, ps12 and ps15
 // (fillerVolumeShadowPoint), falls off as (a^2 - 1/3) * 1.5 (0 below) with
 // a wrapped diffuse sat((dot(N, L) - 0.2) * 1.25); which records the game
-// draws with those techniques (00A2C680's choice by flags) is not
-// established here: a consumer that matches the game per light must find
-// it before it relies on the a^4 form for every light.
+// draws with those techniques is 00A2C680's choice by flags (flag 0x10
+// fillers; ModelAndClass below, from its tests at 00A2C9CB-00A2CA29, in
+// order; light_volume_tokens.h reads the same models off the shaders).
+// Established by that code reading; the counts LogOnce prints (volumes,
+// fillers, class-one) are the cheap check still owed in a live frame:
+// that flag and drawn technique agree record by record, every source.
 
 #pragma once
 
@@ -198,10 +201,14 @@ inline bool Convert(const uint8_t* record, RtLight* out, Skip* why = nullptr) {
 }
 
 // What ConvertList made of a list: its records, the lights (and spots
-// among them), and the records left out by reason (Skip's index).
+// among them), the records left out by reason (Skip's index), and the
+// lights by the model of the technique the game draws them with
+// (ModelAndClass: volumes and fillers, class-one among the volumes),
+// for LogOnce to print against a live frame.
 struct ListCounts {
   uint32_t records = 0, kept = 0, spots = 0;
   uint32_t skipped[5] = {};
+  uint32_t volumes = 0, fillers = 0, class_one = 0;
 };
 
 // The lights of `n` records (kRecordStride apart from `records`, at most
@@ -217,6 +224,12 @@ inline uint32_t ConvertList(const uint8_t* records, uint32_t n, RtLight* out, Li
       continue;
     }
     if (out[c.kept].kind == recomp::gfx::RtLightKind::Spot) c.spots++;
+    const uint32_t flags = out[c.kept].flags;
+    if (((flags & recomp::gfx::kRtLightModelMask) >> recomp::gfx::kRtLightModelShift) == 1)
+      c.fillers++;
+    else
+      c.volumes++;
+    if (((flags & recomp::gfx::kRtLightClassMask) >> recomp::gfx::kRtLightClassShift) == 3) c.class_one++;
     c.kept++;
   }
   if (counts) *counts = c;

@@ -8,7 +8,8 @@
 // space from the interior and room; a colour channel below 0 left out;
 // the count clamped; and a list of records (ConvertList, the hook's loop):
 // the lights packed in order, those left out counted by reason, at most
-// kMaxRecords taken.
+// kMaxRecords taken, and the kept lights counted by their model
+// (volumes, fillers, class-one).
 
 #include <cmath>
 #include <cstdint>
@@ -276,6 +277,21 @@ void ListChecks() {
   Check(n.skipped[int(Skip::Capsule)] == 1 && n.skipped[int(Skip::Dark)] == 1 && n.skipped[int(Skip::Invalid)] == 1 &&
             n.skipped[int(Skip::OtherType)] == 1 && n.skipped[int(Skip::None)] == 0,
         "list: those left out counted by reason");
+
+  // The kept lights by model (ModelAndClass: flag 0x10 a filler, 0x80
+  // without 0x100 class-one among the volumes, plain a volume).
+  {
+    constexpr uint32_t kM = 4;
+    static uint8_t mbuf[kM * rl::kRecordStride];
+    Record mrecs[kM] = {Point(), Point(), Spot(), Point()};
+    mrecs[1].U(0x48, 0x10);       // filler (ps10)
+    mrecs[2].U(0x48, 0x80);       // class-one (ps9)
+    mrecs[3].U(0x48, 0x10 | 0x20);  // filler, interior (ps11)
+    for (uint32_t i = 0; i < kM; i++) std::memcpy(mbuf + i * rl::kRecordStride, mrecs[i].b, rl::kRecordSize);
+    Check(rl::ConvertList(mbuf, kM, out, &n) == 4 && n.volumes == 2 && n.fillers == 2 && n.class_one == 1 &&
+              n.volumes + n.fillers == n.kept,
+          "list: kept lights counted by model (volumes, fillers) and class-one");
+  }
 
   // A full buffer and more: at most kMaxRecords read.
   static uint8_t big[(rl::kMaxRecords + 4) * rl::kRecordStride];
