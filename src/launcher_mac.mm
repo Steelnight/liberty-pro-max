@@ -25,7 +25,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -87,8 +86,10 @@ NSString* const kChangesOnlyKey = @"StoredChangesOnly";
 extern "C" void GtaivSyncSaves(const char* when);  // save_sync_mac.mm
 
 // Runs the game: this executable again, with the options in its
-// environment. Returns only if that failed.
-void Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
+// environment. On success it exits the process (the new instance is the
+// game); on failure it returns false with *error set, so the caller can
+// tell the player instead of dying silently (LAUNCH-09).
+bool Launch(NSString* folder, NSUserDefaults* d, const Args& args, NSError** error = nullptr) {
   // The mode in force, not merely the stored one: on a machine without
   // frame generation a stored on must not reach the game.
   ApplyOptions(d, recomp::gfx::FrameGenSupportedHere() ? [d integerForKey:kFrameGenKey] : 0);
@@ -142,9 +143,14 @@ void Launch(NSString* folder, NSUserDefaults* d, const Args& args) {
                                     dispatch_semaphore_signal(done);
                                   }];
   dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-  if (failed) std::fprintf(stderr, "gtaiv: launching the game: %s\n", failed.localizedDescription.UTF8String);
+  if (failed) {
+    std::fprintf(stderr, "gtaiv: launching the game: %s\n", failed.localizedDescription.UTF8String);
+    std::fflush(nullptr);
+    if (error) *error = failed;
+    return false;
+  }
   std::fflush(nullptr);
-  std::exit(failed ? 1 : 0);
+  std::exit(0);
 }
 
 // The shaders prepared while the launcher is open (PrewarmCaches): its
@@ -1249,7 +1255,18 @@ void RunLauncherIfWanted(int argc, char** argv) {
 
     const bool option = (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
     if ([d boolForKey:kSkipKey] && HasGame(folder) && !option) {
-      Launch(folder, d, args);
+      NSError* launchError = nil;
+      if (!Launch(folder, d, args, &launchError)) {
+        // No window yet on this path: make the application so the failure
+        // is told to the player, not only to stderr.
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp activateIgnoringOtherApps:YES];
+        NSAlert* a = [NSAlert new];
+        a.messageText = @"The game could not be started.";
+        a.informativeText = launchError.localizedDescription;
+        [a runModal];
+      }
       std::exit(1);
     }
 
@@ -1310,11 +1327,14 @@ void RunLauncherIfWanted(int argc, char** argv) {
     StopPrewarm();  // Play or Quit: at once
     if (l.response != NSModalResponseOK) std::exit(0);
     [l.window orderOut:nil];
-    Launch(l.folder, d, args);
-    NSAlert* a = [NSAlert new];
-    a.messageText = @"The game could not be started.";
-    a.informativeText = @(std::strerror(errno));
-    [a runModal];
+    NSError* launchError = nil;
+    if (!Launch(l.folder, d, args, &launchError)) {
+      [NSApp activateIgnoringOtherApps:YES];
+      NSAlert* a = [NSAlert new];
+      a.messageText = @"The game could not be started.";
+      a.informativeText = launchError.localizedDescription;
+      [a runModal];
+    }
     std::exit(1);
   }
 }

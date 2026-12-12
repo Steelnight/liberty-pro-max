@@ -42,15 +42,26 @@ enum Run {
     }
     done.enter()
     p.terminationHandler = { _ in done.leave() }
+    let cancelled = CancelFlag()
 
     let status: Int32 = await withTaskCancellationHandler {
       await withCheckedContinuation { cont in
         var started = true
-        do {
-          try p.run()
-        } catch {
+        if cancelled.isCancelled {
+          // Cancelled before starting: isRunning is false, so onCancel's
+          // terminate alone would be lost and the process would run anyway.
           started = false
-          err.note("cannot start \(exe): \(error.localizedDescription)")
+          err.note("cancelled before starting \(exe)\n")
+        } else {
+          do {
+            try p.run()
+          } catch {
+            started = false
+            err.note("cannot start \(exe): \(error.localizedDescription)")
+          }
+          if cancelled.isCancelled && p.isRunning { p.terminate() }
+        }
+        if !started {
           p.terminationHandler = nil
           done.leave()
           err.close()
@@ -60,6 +71,7 @@ enum Run {
         done.notify(queue: .global()) { cont.resume(returning: ran ? p.terminationStatus : -1) }
       }
     } onCancel: {
+      cancelled.cancel()
       if p.isRunning { p.terminate() }
     }
     try? file?.close()
@@ -71,6 +83,23 @@ enum Run {
     let r = await run(exe, args)
     guard r.ok else { return nil }
     return r.output.split(separator: "\n").first.map(String.init)
+  }
+}
+
+/// Whether a `Run.run` task was cancelled, including before its process
+/// started (when `isRunning` is still false and terminate would be lost).
+final class CancelFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = false
+  func cancel() {
+    lock.lock()
+    value = true
+    lock.unlock()
+  }
+  var isCancelled: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return value
   }
 }
 

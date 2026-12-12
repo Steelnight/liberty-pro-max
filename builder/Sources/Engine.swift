@@ -106,6 +106,41 @@ final class Engine: ObservableObject {
     ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("Liberty Pro Max Builder")
   nonisolated static let destination: String = ProcessInfo.processInfo.environment["BUILDER_DEST"] ?? "/Applications"
+
+  /// A fresh folder for one build, under the shared work root: two builds
+  /// (the window and a headless --build, or two headless ones) never share
+  /// generated/, obj/ or the staged app. The caller removes it at the end.
+  nonisolated static func makeBuildDir() throws -> URL {
+    let fm = FileManager.default
+    // Sweep folders a killed build left behind (its cleanup defer never
+    // ran): only UUID-named siblings untouched for a day. A directory's
+    // mtime does not move when files are written into subdirectories, so
+    // a folder counts as touched while anything inside it is fresh.
+    if let names = try? fm.contentsOfDirectory(atPath: work.path) {
+      let cutoff = Date().addingTimeInterval(-86400)
+      for name in names where UUID(uuidString: name) != nil {
+        let url = work.appendingPathComponent(name)
+        var failed = false
+        guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+              modified < cutoff,
+              let descendants = fm.enumerator(at: url, includingPropertiesForKeys: [.contentModificationDateKey],
+                                              errorHandler: { _, _ in failed = true; return false }) else { continue }
+        var newest = modified
+        for case let file as URL in descendants {
+          guard let touched = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else {
+            failed = true
+            break
+          }
+          newest = max(newest, touched)
+        }
+        if !failed, newest < cutoff { try? fm.removeItem(at: url) }
+      }
+    }
+    let dir = work.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
   private var toolsTimer: Timer?
   private var toolsSince: Date?
   private var buildTask: Task<Void, Never>?
@@ -160,8 +195,15 @@ final class Engine: ObservableObject {
       if e.step != last { last = e.step; print("step: \(last)") }
       try? await Task.sleep(nanoseconds: 2_000_000_000)
     }
-    if let f = e.failure { print("FAILED: \(f)"); return 1 }
-    print("installed: \(e.built?.path ?? "?")")
+    // The exit status means "the app was installed": a build that stopped
+    // or was cancelled with no app is a failure, and a radio failure after
+    // the install is a warning on a successful run.
+    guard let built = e.built else {
+      print(e.failure.map { "FAILED: \($0)" } ?? "FAILED: the build stopped before installing anything")
+      return 1
+    }
+    print("installed: \(built.path)")
+    if let f = e.failure { print("warning: \(f)") }
     return 0
   }
 
@@ -291,7 +333,8 @@ final class Engine: ObservableObject {
   func again() { built = nil }
 
   private func runBuild(input: GameInput, patch: URL?, radio: RadioRequest?, fusionFix: URL?) async throws -> URL {
-    let work = Engine.work
+    let work = try Engine.makeBuildDir()
+    defer { try? FileManager.default.removeItem(at: work) }
     let gen = work.appendingPathComponent("generated")
     try FileManager.default.createDirectory(at: gen.appendingPathComponent("native"), withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: work.appendingPathComponent("obj"), withIntermediateDirectories: true)

@@ -536,6 +536,10 @@ void ApplyOptions(NSUserDefaults* d, NSInteger frameGenMode = -1) {
     case 3: setenv("RECOMP_UPSCALER", "taa", 1); break;
     default: unsetenv("RECOMP_UPSCALER"); break;
   }
+  // Without MetalFX a scale from the shell (or an earlier choice in this
+  // session) must not reach the game.
+  if (const NSInteger aa = [d integerForKey:kAntiAliasingKey]; aa != 2 && aa != 4)
+    unsetenv("RECOMP_RENDER_SCALE");
   setenv("RECOMP_SHARPNESS", SharpnessFor([d integerForKey:kTaaSharpeningKey]), 1);
   // Always written, so that with Off a value from the shell does not reach
   // the game.

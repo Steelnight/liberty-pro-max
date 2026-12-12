@@ -40,10 +40,12 @@ case "${1:-}" in
     compile_check RadioRestorationCheck
     compile_check InstallCheck
     compile_check IconCheck
+    compile_check BuilderCheck
     "$checks/GameInputCheck"
     "$checks/RadioRestorationCheck"
     "$checks/InstallCheck"
     "$checks/IconCheck"
+    "$checks/BuilderCheck"
     compile_app
     ;;
   game)
