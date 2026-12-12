@@ -44,6 +44,18 @@ struct BuilderCheck {
       throw Failure("makeBuildDir sweep: stale kept or fresh removed")
     }
     print("ok: a killed build's 2-day-old folder is swept, a fresh one is not")
+    // A non-UUID folder is never swept, however old.
+    let keep = Engine.work.appendingPathComponent("keep-me", isDirectory: true)
+    try FileManager.default.createDirectory(at: keep, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: keep) }
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -172_800)],
+                                          ofItemAtPath: keep.path)
+    let swept2 = try Engine.makeBuildDir()
+    defer { try? FileManager.default.removeItem(at: swept2) }
+    guard FileManager.default.fileExists(atPath: keep.path) else {
+      throw Failure("makeBuildDir sweep: a non-UUID folder was removed")
+    }
+    print("ok: a non-UUID folder is never swept")
   }
 
   final class Once: @unchecked Sendable {
@@ -93,6 +105,15 @@ struct BuilderCheck {
       }
     }
     print("ok: cancel before starting never runs to completion (10 of 10)")
+    // The watchdog itself: a task that never lands fails at 5 s (the
+    // leaked sleeper dies with this check process).
+    let sleeper = Task { await Run.run("/bin/sleep", ["60"]) }
+    do {
+      _ = try await awaitValue(sleeper)
+      throw Failure("watchdog: sleeper returned a value")
+    } catch is Failure {
+      print("ok: the watchdog fails a hung run at 5 s")
+    }
   }
 
   static func args() throws {
@@ -104,7 +125,9 @@ struct BuilderCheck {
     guard bad(["--snapshot"]), bad(["--build"]), bad(["--build", "--radio", "x"]),
           bad(["--build", "/game", "--radio"]), bad(["--build", "/game", "--fusionfix"]),
           bad(["--build", "/game", "--patch"]), bad(["--bogus"]), bad(["--build=/game"]),
-          bad(["--snapshot", "/x.png", "--build", "/game"]) else {
+          bad(["--snapshot", "/x.png", "--build", "/game"]),
+          bad(["--patch", "/p.exe"]), bad(["--radio-beta"]),
+          bad(["--snapshot", "/x.png", "--radio-beta"]) else {
       throw Failure("a flag without its value must be an error, not the GUI")
     }
     guard case .snapshot(let png) = BuilderArgs.parse(["--snapshot", "/tmp/out.png"]),

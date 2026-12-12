@@ -24,6 +24,10 @@ enum BuilderArgs {
       return .bad("Supply only one of --snapshot and --build.")
     }
     if let i = args.firstIndex(of: "--snapshot") {
+      if args.contains(where: { ["--patch", "--radio", "--fusionfix", "--radio-post-cut",
+                                 "--radio-beta", "--radio-shared"].contains($0) }) {
+        return .bad("The --build flags belong with --build, not --snapshot.")
+      }
       guard let path = value(after: i) else { return .bad("Supply --snapshot /path/to/output.png.") }
       return .snapshot(URL(fileURLWithPath: path))
     }
@@ -49,6 +53,11 @@ enum BuilderArgs {
                                  beta: args.contains("--radio-beta"), split: !args.contains("--radio-shared"))
       return .build(game: URL(fileURLWithPath: game), patch: patch, radio: radio,
                     fusionFix: fusionFix, options: options)
+    }
+    // Known flags with neither mode are a mistyped windowless call, not a
+    // window anybody asked for (a real GUI launch has no -- arguments).
+    if args.contains(where: { $0.hasPrefix("--") }) {
+      return .bad("Supply --build GAME_FOLDER or --snapshot OUTPUT.png.")
     }
     return .gui
   }

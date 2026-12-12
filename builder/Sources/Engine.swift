@@ -113,8 +113,7 @@ final class Engine: ObservableObject {
   nonisolated static func makeBuildDir() throws -> URL {
     let fm = FileManager.default
     // Sweep folders a killed build left behind (its cleanup defer never
-    // ran): only UUID-named siblings untouched for a day, so a concurrent
-    // live build is never swept.
+    // ran): only UUID-named siblings untouched for a day.
     if let names = try? fm.contentsOfDirectory(atPath: work.path) {
       let cutoff = Date().addingTimeInterval(-86400)
       for name in names where UUID(uuidString: name) != nil {
