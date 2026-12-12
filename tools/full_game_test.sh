@@ -59,6 +59,12 @@ for v in llvm@23 llvm@22 llvm; do
   fi
 done
 
+# Measure the vendor's fast-trace static BLAS in every run below (ctest +
+# smoke): activated for testing only, the vendor default stays off. Needs
+# macOS 26+ (vendor rt_scene.mm); on older macOS the vendor warns and
+# falls back to the default BLAS usage, so this does not fail the script.
+export RECOMP_RT_BLAS_FAST_TRACE=1
+
 say "configure + build lifter"
 cmake --preset release -DGTAIV_TESTS=ON "${llvm_args[@]}"
 cmake --build --preset release --target recomp_lift
