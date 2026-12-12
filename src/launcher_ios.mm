@@ -663,6 +663,28 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
       [d setBool:YES forKey:@"FixDrawDistance"];
       [d setBool:YES forKey:@"IosDefaultsV2"];
     }
+    // #147 changed what a stored IosResolution index means on iPad (the
+    // fixed 4:3 table became the device's native aspect at the same
+    // scales): index 2 on a 12.9" iPad went from 2048x1536 to
+    // 2276x1706, 23% more pixels, unasked. One time, move the stored
+    // index to the largest new tier not exceeding its old pixel count.
+    // On iPhone the tiers were already device-scaled before #147, so
+    // its stored indices keep their meaning and are left alone.
+    if (![d objectForKey:@"IosDefaultsV3"]) {
+      if (!IsPhone()) {
+        // The pre-#147 iPad table (2ee4ef5^:src/launcher_ios.mm).
+        const long long old_pixels[] = {1536LL * 1152, 1792LL * 1344, 2048LL * 1536, 2732LL * 2048};
+        const NSInteger old = std::clamp<NSInteger>([d integerForKey:kIosResolutionKey], 0, 3);
+        const auto& resolutions = Resolutions();
+        NSInteger mapped = 0;
+        for (size_t i = 0; i < resolutions.size(); ++i) {
+          const Resolution& r = resolutions[i];
+          if (long long(r.w) * r.h <= old_pixels[old]) mapped = NSInteger(i);
+        }
+        [d setInteger:mapped forKey:kIosResolutionKey];
+      }
+      [d setBool:YES forKey:@"IosDefaultsV3"];
+    }
     ApplyLauncherHud(d);
 
     // The app's window scene (SDL's UIKit startup may connect it a moment
