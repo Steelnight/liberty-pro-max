@@ -15,6 +15,14 @@ enum BuilderArgs {
       guard args.indices.contains(i + 1), !args[i + 1].hasPrefix("--") else { return nil }
       return args[i + 1]
     }
+    let known = ["--snapshot", "--build", "--patch", "--radio", "--fusionfix",
+                 "--radio-post-cut", "--radio-beta", "--radio-shared"]
+    if let unknown = args.first(where: { $0.hasPrefix("--") && !known.contains($0) }) {
+      return .bad("Unknown argument \(unknown).")
+    }
+    if args.contains("--snapshot"), args.contains("--build") {
+      return .bad("Supply only one of --snapshot and --build.")
+    }
     if let i = args.firstIndex(of: "--snapshot") {
       guard let path = value(after: i) else { return .bad("Supply --snapshot /path/to/output.png.") }
       return .snapshot(URL(fileURLWithPath: path))
@@ -24,6 +32,10 @@ enum BuilderArgs {
       func file(_ flag: String) -> URL? {
         guard let j = args.firstIndex(of: flag), let path = value(after: j) else { return nil }
         return URL(fileURLWithPath: path)
+      }
+      let patch = file("--patch")
+      if args.contains("--patch"), patch == nil {
+        return .bad("Supply --patch PATCH_8_INSTALLER.")
       }
       let fusionFix = file("--fusionfix")
       if args.contains("--fusionfix"), fusionFix == nil {
@@ -35,7 +47,7 @@ enum BuilderArgs {
       }
       let options = RadioOptions(postCut: args.contains("--radio-post-cut"),
                                  beta: args.contains("--radio-beta"), split: !args.contains("--radio-shared"))
-      return .build(game: URL(fileURLWithPath: game), patch: file("--patch"), radio: radio,
+      return .build(game: URL(fileURLWithPath: game), patch: patch, radio: radio,
                     fusionFix: fusionFix, options: options)
     }
     return .gui

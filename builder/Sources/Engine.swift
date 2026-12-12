@@ -111,8 +111,22 @@ final class Engine: ObservableObject {
   /// (the window and a headless --build, or two headless ones) never share
   /// generated/, obj/ or the staged app. The caller removes it at the end.
   nonisolated static func makeBuildDir() throws -> URL {
+    let fm = FileManager.default
+    // Sweep folders a killed build left behind (its cleanup defer never
+    // ran): only UUID-named siblings untouched for a day, so a concurrent
+    // live build is never swept.
+    if let names = try? fm.contentsOfDirectory(atPath: work.path) {
+      let cutoff = Date().addingTimeInterval(-86400)
+      for name in names where UUID(uuidString: name) != nil {
+        let url = work.appendingPathComponent(name)
+        if let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+           modified < cutoff {
+          try? fm.removeItem(at: url)
+        }
+      }
+    }
     let dir = work.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
   }
 

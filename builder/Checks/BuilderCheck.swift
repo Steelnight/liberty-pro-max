@@ -27,6 +27,50 @@ struct BuilderCheck {
       throw Failure("makeBuildDir: \(a.path) and \(b.path) are not distinct folders under \(Engine.work.path)")
     }
     print("ok: each build gets its own work folder")
+    // A folder a killed build left two days ago is swept; a fresh one is not.
+    let stale = Engine.work.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let fresh = Engine.work.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    for d in [stale, fresh] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+    defer {
+      try? FileManager.default.removeItem(at: stale)
+      try? FileManager.default.removeItem(at: fresh)
+    }
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -172_800)],
+                                          ofItemAtPath: stale.path)
+    let swept = try Engine.makeBuildDir()
+    defer { try? FileManager.default.removeItem(at: swept) }
+    guard !FileManager.default.fileExists(atPath: stale.path),
+          FileManager.default.fileExists(atPath: fresh.path) else {
+      throw Failure("makeBuildDir sweep: stale kept or fresh removed")
+    }
+    print("ok: a killed build's 2-day-old folder is swept, a fresh one is not")
+  }
+
+  final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+    func claim() -> Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      if claimed { return false }
+      claimed = true
+      return true
+    }
+  }
+
+  /// The task's value, or a failure after 5 s (a hang fails, never waits).
+  static func awaitValue<T>(_ task: Task<T, Never>) async throws -> T {
+    let once = Once()
+    return try await withCheckedThrowingContinuation { cont in
+      Task {
+        let value = await task.value
+        if once.claim() { cont.resume(returning: value) }
+      }
+      Task {
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        if once.claim() { cont.resume(throwing: Failure("Run.run did not return within 5 s")) }
+      }
+    }
   }
 
   static func cancellation() async throws {
@@ -34,7 +78,7 @@ struct BuilderCheck {
     try await Task.sleep(nanoseconds: 300_000_000)
     let began = Date()
     running.cancel()
-    let stopped = await running.value
+    let stopped = try await awaitValue(running)
     guard !stopped.ok, Date().timeIntervalSince(began) < 5 else {
       throw Failure("cancel during a run: status \(stopped.status) after \(Date().timeIntervalSince(began))s")
     }
@@ -43,12 +87,12 @@ struct BuilderCheck {
       let task = Task { await Run.run("/bin/sleep", ["30"]) }
       task.cancel()
       let start = Date()
-      let result = await task.value
+      let result = try await awaitValue(task)
       guard !result.ok, Date().timeIntervalSince(start) < 5 else {
         throw Failure("cancel before starting: status \(result.status) after \(Date().timeIntervalSince(start))s")
       }
     }
-    print("ok: cancel before starting never launches (10 of 10)")
+    print("ok: cancel before starting never runs to completion (10 of 10)")
   }
 
   static func args() throws {
@@ -58,7 +102,9 @@ struct BuilderCheck {
     }
     guard case .gui = BuilderArgs.parse([]) else { throw Failure("no arguments must open the window") }
     guard bad(["--snapshot"]), bad(["--build"]), bad(["--build", "--radio", "x"]),
-          bad(["--build", "/game", "--radio"]), bad(["--build", "/game", "--fusionfix"]) else {
+          bad(["--build", "/game", "--radio"]), bad(["--build", "/game", "--fusionfix"]),
+          bad(["--build", "/game", "--patch"]), bad(["--bogus"]), bad(["--build=/game"]),
+          bad(["--snapshot", "/x.png", "--build", "/game"]) else {
       throw Failure("a flag without its value must be an error, not the GUI")
     }
     guard case .snapshot(let png) = BuilderArgs.parse(["--snapshot", "/tmp/out.png"]),
