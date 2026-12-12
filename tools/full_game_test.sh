@@ -53,6 +53,7 @@ for v in llvm@23 llvm@22 llvm; do
   p=$(brew --prefix "$v" 2>/dev/null || true)
   if [ -n "$p" ] && [ -d "$p/lib" ]; then
     llvm_args=(-DRECOMP_LLVM_ROOT="$p" -DRECOMP_LLVM_DEMANGLE="$p/lib/libLLVMDemangle.a")
+    [ -x "$p/bin/llvm-objdump" ] && export OBJDUMP="$p/bin/llvm-objdump"
     say "llvm: $p"
     break
   fi
