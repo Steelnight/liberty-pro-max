@@ -432,18 +432,50 @@ int64_t SteadyMs() {
       .count();
 }
 
+// A store file's identity at publish time: presence, mtime (sec+nsec),
+// size and inode. A cache hit re-stats and reloads on any change, so an
+// outside rewrite (another instance, the launcher's reset) is picked up
+// instead of being overwritten by the stale cache on the next unlock.
+struct CacheStat {
+  bool present = false;
+  int64_t mtime_sec = 0;
+  int64_t mtime_nsec = 0;
+  int64_t size = 0;
+  uint64_t inode = 0;
+  bool operator==(const CacheStat&) const = default;
+};
+
+CacheStat StatOf(const std::string& path) {
+  CacheStat s;
+  struct stat st {};
+  if (::stat(path.c_str(), &st) != 0) return s;
+  s.present = true;
+#if defined(__APPLE__)
+  s.mtime_sec = st.st_mtimespec.tv_sec;
+  s.mtime_nsec = st.st_mtimespec.tv_nsec;
+#else
+  s.mtime_sec = st.st_mtim.tv_sec;
+  s.mtime_nsec = st.st_mtim.tv_nsec;
+#endif
+  s.size = st.st_size;
+  s.inode = st.st_ino;
+  return s;
+}
+
 std::mutex g_mu;
 // Serializes RecordUnlock's load-add-save cycle only. The disk work in it
 // (read, fsync, rename) so blocks another unlock, never the render
 // thread's toast path or an enumerator page: those take g_mu alone and
 // copy the cached store (below) under it.
 std::mutex g_store_mu;
-// The store as last loaded from disk or saved by this process, loaded
-// once: an enumerator page copies it instead of re-reading and re-parsing
-// achievements.json under g_mu (the old per-page Load). An outside rewrite
-// (the launcher's reset) lands before the game process starts, so the
-// fresh load there picks it up; ResetSessionForTests clears the cache.
+// The store as last loaded from disk or saved by this process: an
+// enumerator page copies it instead of re-reading and re-parsing
+// achievements.json under g_mu (the old per-page Load). g_cache_stat is
+// the file's identity when the cache was published; a hit re-stats and
+// reloads if the file changed, appeared or disappeared outside.
+// ResetSessionForTests clears the cache.
 Store g_cache;
+CacheStat g_cache_stat;
 bool g_cache_loaded = false;
 uint64_t g_generation = 0;  // bumped by ResetSessionForTests and by a mid-cycle reset (see CachedStore)
 ToastQueue g_queue;
@@ -983,25 +1015,35 @@ std::string DefaultPath() {
 bool Enabled() { return OptionOn("GTAIV_ACHIEVEMENTS", false); }
 
 // The store as loaded/saved by this process (g_cache above): the cache
-// under g_mu on a hit, a disk Load without it on a miss, published unless
-// another caller (or a reset, by generation) beat us to it. A blocked
-// store is never cached: the next call re-reads, so moving the file aside
-// as the log says recovers without a restart.
+// under g_mu on a hit whose file still stats as it did at publish (a
+// changed file reloads), a disk Load without it on a miss, published
+// unless another caller (or a reset, by generation) beat us to it. A
+// blocked store is never cached: the next call re-reads, so moving the
+// file aside as the log says recovers without a restart.
 Store CachedStore() {
   for (;;) {
     uint64_t gen;
     {
       std::lock_guard<std::mutex> lock(g_mu);
-      if (g_cache_loaded) return g_cache;
+      if (g_cache_loaded) {
+        if (StatOf(g_cache.path.empty() ? DefaultPath() : g_cache.path) == g_cache_stat) return g_cache;
+        g_cache_loaded = false;  // changed outside (or appeared/disappeared): reload below
+        g_cache_stat = {};
+      }
       gen = g_generation;
     }
-    Store store = Store::Load(DefaultPath());
+    const std::string path = DefaultPath();
+    const CacheStat before = StatOf(path);
+    Store store = Store::Load(path);
+    const CacheStat after = StatOf(path);
+    if (before != after) continue;  // changed while reading: re-read, so the snapshot matches the content
     {
       std::lock_guard<std::mutex> lock(g_mu);
-      if (g_cache_loaded) return g_cache;
+      if (g_cache_loaded) continue;  // another caller published: the hit path stat-checks it
       if (gen != g_generation) continue;  // reset mid-load: re-read, lock released by the retry
       if (!store.save_blocked) {
         g_cache = store;
+        g_cache_stat = after;
         g_cache_loaded = true;
       }
       return store;
@@ -1042,6 +1084,7 @@ bool RecordUnlock(uint32_t id) {
     std::lock_guard<std::mutex> lock(g_mu);
     if (gen == g_generation) {
       g_cache = store;
+      g_cache_stat = StatOf(store.path);
       g_cache_loaded = true;
       EnqueueLocked(item, SteadyMs());
     } else {
@@ -1051,6 +1094,7 @@ bool RecordUnlock(uint32_t id) {
       // that captured the new generation also retries against the saved
       // file instead of re-sticking its pre-save snapshot.
       g_cache_loaded = false;
+      g_cache_stat = {};
       g_generation++;
     }
   }
@@ -1167,6 +1211,7 @@ Pcm MakeUnlockChime() {
 void ResetSessionForTests() {
   std::lock_guard<std::mutex> lock(g_mu);
   g_cache = Store{};
+  g_cache_stat = {};
   g_cache_loaded = false;
   g_generation++;
   g_queue.Clear();

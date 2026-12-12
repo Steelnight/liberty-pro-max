@@ -403,20 +403,32 @@ int main() {
   unsetenv("GTAIV_ACHIEVEMENT_TEST");
   EXPECT(RecordUnlock(7));
   EXPECT(!RecordUnlock(7));
-  // The store is cached per process: an outside rewrite is not re-read
-  // until the session resets (the launcher's reset runs before the game
-  // process starts, so it is picked up then).
+  // The store is cached per process, but a hit re-stats the file: an
+  // outside rewrite is picked up on the next call, so this process's
+  // next unlock merges with it instead of overwriting it (two
+  // instances, or an outside reset, must not lose each other's unlocks).
   const size_t cached = CurrentUnlocked(0, 65).size();
   EXPECT(cached >= 1);
+  {
+    Store outside = Store::Load(DefaultPath());
+    EXPECT(outside.Add(9, 1'700'000'500));
+    EXPECT(outside.Save());
+  }
+  EXPECT(RecordUnlock(8));
+  {
+    const Store merged = Store::Load(DefaultPath());
+    EXPECT(merged.IsUnlocked(7) && merged.IsUnlocked(8) && merged.IsUnlocked(9));
+  }
+  EXPECT(CurrentUnlocked(0, 65).size() == cached + 2);
   {
     Store outside = Store::Load(DefaultPath());
     outside.Clear();
     EXPECT(outside.Save());
   }
-  EXPECT(CurrentUnlocked(0, 65).size() == cached);  // still the cached unlocks
+  EXPECT(CurrentUnlocked(0, 65).size() == 0);  // reloaded from disk, not the stale cache
   ResetSessionForTests();
-  EXPECT(CurrentUnlocked(0, 65).size() == cached - 1);  // reloaded from disk
-  EXPECT(RecordUnlock(7));                              // and recorded again
+  EXPECT(CurrentUnlocked(0, 65).size() == 0);
+  EXPECT(RecordUnlock(7));  // and recorded again
   // A blocked store is not cached: moving the bad file aside recovers on
   // the next unlock, with no reset (as the log message promises).
   {
