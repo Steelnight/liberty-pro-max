@@ -56,6 +56,42 @@ struct BuilderCheck {
       throw Failure("makeBuildDir sweep: a non-UUID folder was removed")
     }
     print("ok: a non-UUID folder is never swept")
+    // A folder whose own date is old but which holds a fresh file (a
+    // build paused mid-compile, writing into subdirectories) is kept:
+    // a directory's mtime does not move when a file lands inside it.
+    let live = Engine.work.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let liveFile = live.appendingPathComponent("obj/file.o")
+    try FileManager.default.createDirectory(at: live.appendingPathComponent("obj"),
+                                            withIntermediateDirectories: true)
+    try "compiled".write(to: liveFile, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: live) }
+    for path in [live.path, liveFile.deletingLastPathComponent().path] {
+      try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -172_800)],
+                                            ofItemAtPath: path)
+    }
+    let swept3 = try Engine.makeBuildDir()
+    defer { try? FileManager.default.removeItem(at: swept3) }
+    guard FileManager.default.fileExists(atPath: liveFile.path) else {
+      throw Failure("makeBuildDir sweep: a folder with a fresh file inside was removed")
+    }
+    print("ok: a folder with a fresh file inside survives the sweep, however old the folder itself is")
+    // A folder where everything inside is old is swept.
+    let dead = Engine.work.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let deadFile = dead.appendingPathComponent("obj/file.o")
+    try FileManager.default.createDirectory(at: dead.appendingPathComponent("obj"),
+                                            withIntermediateDirectories: true)
+    try "compiled".write(to: deadFile, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: dead) }
+    for path in [dead.path, deadFile.path, deadFile.deletingLastPathComponent().path] {
+      try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -172_800)],
+                                            ofItemAtPath: path)
+    }
+    let swept4 = try Engine.makeBuildDir()
+    defer { try? FileManager.default.removeItem(at: swept4) }
+    guard !FileManager.default.fileExists(atPath: dead.path) else {
+      throw Failure("makeBuildDir sweep: a folder with nothing fresh inside was kept")
+    }
+    print("ok: a folder with nothing fresh inside is swept")
   }
 
   final class Once: @unchecked Sendable {

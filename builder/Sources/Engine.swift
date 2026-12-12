@@ -113,15 +113,27 @@ final class Engine: ObservableObject {
   nonisolated static func makeBuildDir() throws -> URL {
     let fm = FileManager.default
     // Sweep folders a killed build left behind (its cleanup defer never
-    // ran): only UUID-named siblings untouched for a day.
+    // ran): only UUID-named siblings untouched for a day. A directory's
+    // mtime does not move when files are written into subdirectories, so
+    // a folder counts as touched while anything inside it is fresh.
     if let names = try? fm.contentsOfDirectory(atPath: work.path) {
       let cutoff = Date().addingTimeInterval(-86400)
       for name in names where UUID(uuidString: name) != nil {
         let url = work.appendingPathComponent(name)
-        if let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-           modified < cutoff {
-          try? fm.removeItem(at: url)
+        var failed = false
+        guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+              modified < cutoff,
+              let descendants = fm.enumerator(at: url, includingPropertiesForKeys: [.contentModificationDateKey],
+                                              errorHandler: { _, _ in failed = true; return false }) else { continue }
+        var newest = modified
+        for case let file as URL in descendants {
+          guard let touched = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else {
+            failed = true
+            break
+          }
+          newest = max(newest, touched)
         }
+        if !failed, newest < cutoff { try? fm.removeItem(at: url) }
       }
     }
     let dir = work.appendingPathComponent(UUID().uuidString, isDirectory: true)
