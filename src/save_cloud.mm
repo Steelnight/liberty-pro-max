@@ -206,11 +206,14 @@ std::mutex g_mu;
 // Cloud copies whose content has not matched their sidecar, by rel: the
 // copy (its path and claimed time) and when that copy was first seen
 // unmatched. Past the grace period the copy is quarantined to Backups
-// and stops blocking uploads (below).
+// and stops blocking uploads (below); its entry then stays as a
+// tombstone (quarantined) while that same copy still matches, so later
+// rounds do not back it up again every grace period.
 struct Unmatched {
   std::chrono::steady_clock::time_point seen;
   std::string candidate;
   double claimed = 0;
+  bool quarantined = false;
 };
 std::map<std::string, Unmatched> g_unmatched;
 
@@ -321,7 +324,21 @@ void Round(bool down, bool up) {
       // Backups and ours goes up. The grace clock belongs to that copy
       // (path and claim): a different copy arriving gets its own.
       const double blockingClaim = std::max(ct, lt);
-      if (up && haveLocal && unmatchedCopy && unmatchedClaimed > blockingClaim + 1 &&
+      // Already quarantined, and still that same unmatched copy: skip the
+      // backup below and keep it out of `waiting` (as the post-backup
+      // computation there does), every round, until the copy changes or
+      // becomes matched.
+      auto tomb = g_unmatched.find(rel.UTF8String);
+      const bool tombstoned = tomb != g_unmatched.end() && tomb->second.quarantined && unmatchedCopy &&
+                              tomb->second.candidate == unmatchedCopy.UTF8String &&
+                              tomb->second.claimed == unmatchedClaimed;
+      if (tombstoned) {
+        double rest = 0;
+        for (NSString* candidate in copies[rel])
+          if (candidate != unmatchedCopy) rest = std::max(rest, SidecarTime(candidate));
+        waiting = [arriving containsObject:rel] || rest > lt + 1;
+      }
+      if (up && haveLocal && unmatchedCopy && unmatchedClaimed > blockingClaim + 1 && !tombstoned &&
           ![arriving containsObject:rel]) {
         const auto now = std::chrono::steady_clock::now();
         auto it = g_unmatched.find(rel.UTF8String);
@@ -333,7 +350,7 @@ void Round(bool down, bool up) {
             Say([NSString stringWithFormat:@"%@: a cloud copy never matched its sidecar; kept in Backups, "
                                             @"uploading ours",
                                          rel]);
-            g_unmatched.erase(it);
+            it->second.quarantined = true;  // tombstone: see Unmatched above
             double rest = 0;
             for (NSString* candidate in copies[rel])
               if (candidate != unmatchedCopy) rest = std::max(rest, SidecarTime(candidate));
@@ -343,7 +360,10 @@ void Round(bool down, bool up) {
           }
         }
       }
-      if (!unmatchedCopy || unmatchedClaimed <= blockingClaim + 1 || [arriving containsObject:rel])
+      // A matching tombstone survives even a round where the copy no
+      // longer blocks; it goes only when the copy changes (the block
+      // above replaces it) or becomes matched (no unmatched copy).
+      if (!tombstoned && (!unmatchedCopy || unmatchedClaimed <= blockingClaim + 1 || [arriving containsObject:rel]))
         g_unmatched.erase(rel.UTF8String);
       if (down && meta && ct > lt + 1) {
         // No backup, no replacement: the local save would be the only copy.

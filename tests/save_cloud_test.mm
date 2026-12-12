@@ -161,6 +161,17 @@ int main() {
         if ([body isEqualToString:@"cloud-partial"]) quarantined = YES;
       }
       Check(quarantined, "the conflict copy was quarantined");
+      // The conflict copy stays in iCloud unmatched: later rounds must
+      // not back it up again (a duplicate every grace period).
+      Round(true, true);
+      Round(true, true);
+      int quarantinedCopies = 0;
+      for (NSString* rel in [NSFileManager.defaultManager enumeratorAtPath:backupsDir]) {
+        NSString* body = [NSString stringWithContentsOfFile:[backupsDir stringByAppendingPathComponent:rel]
+                                                    encoding:NSUTF8StringEncoding error:nil];
+        if ([body isEqualToString:@"cloud-partial"]) quarantinedCopies++;
+      }
+      Check(quarantinedCopies == 1, "later rounds do not back up the quarantined copy again");
     }
 
     NSArray<NSString*>* kept = FilesBelow([cloud stringByAppendingPathComponent:@"Backups"]);
