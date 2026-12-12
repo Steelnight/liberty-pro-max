@@ -88,7 +88,7 @@ cmake --build --preset release
 [ -x out/build/release/gtaiv ] || die "no out/build/release/gtaiv after build"
 
 say "ctest with GTAIV_GAME_DIR (real-shader halves must run, not skip)"
-ctest_log=$(mktemp "${TMPDIR:-/tmp}/full_game_test_ctest.XXXXXX.log")
+ctest_log=$(mktemp "${TMPDIR:-/tmp}/full_game_test_ctest.XXXXXX")
 if ! ctest --test-dir out/build/release --output-on-failure 2>&1 | tee "$ctest_log"; then
   die "ctest failed (log: $ctest_log)"
 fi
@@ -101,7 +101,7 @@ python3 -m unittest discover -s tests
 
 if [ "$smoke" != 0 ]; then
   say "smoke run: gtaiv for ${smoke}s"
-  smoke_log=$(mktemp "${TMPDIR:-/tmp}/full_game_test_smoke.XXXXXX.log")
+  smoke_log=$(mktemp "${TMPDIR:-/tmp}/full_game_test_smoke.XXXXXX")
   out/build/release/gtaiv --game-dir "$GAME_DIR" >"$smoke_log" 2>&1 &
   pid=$!
   sleep "$smoke"
