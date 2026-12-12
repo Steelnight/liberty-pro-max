@@ -540,10 +540,13 @@ bool AnticullOn() {
 // direction is noted once a frame as the shadow mask is traced. The
 // frame counter at [0x010FCC30] (now_playing.cpp's) stamps the cache; a
 // fetch before the mask is traced is not cached: "unknown" retries on
-// the next ask within the same frame.
-bool SunToward(float toward[3]) {
+// the next ask within the same frame. The shadow reach for the cached
+// direction (rt_anticull.h ShadowReach of its negation) is derived once
+// beside it, on the fetch that learns it, not per sphere candidate.
+bool SunToward(float toward[3], float* reach_out) {
   thread_local uint32_t frame = 0;
   thread_local float cached[3] = {};
+  thread_local float reach = gtaiv_anticull::kShadowReachMin;
   thread_local bool known = false;
   thread_local bool valid = false;
   const uint32_t now = native::Rd<uint32_t>(0x010FCC30);
@@ -551,10 +554,15 @@ bool SunToward(float toward[3]) {
     valid = true;
     frame = now;
     known = ::recomp::gfx::RtSunToward(cached);
+    if (known) {
+      const float down[3] = {-cached[0], -cached[1], -cached[2]};
+      reach = gtaiv_anticull::ShadowReach(down);
+    }
   }
   toward[0] = cached[0];
   toward[1] = cached[1];
   toward[2] = cached[2];
+  if (reach_out) *reach_out = reach;
   return known;
 }
 // The view's frustum planes (KeptShadow's 24 floats), fetched once per
@@ -679,10 +687,10 @@ void f_004151B0(Ctx& c) {
       }();
       bool cast = false;
       if (!near && !big && shadows && (t_entity_verdict || all) && perspective) {
-        float toward[3];
-        if (SunToward(toward)) {
+        float toward[3], reach;
+        if (SunToward(toward, &reach)) {
           const float down[3] = {-toward[0], -toward[1], -toward[2]};
-          cast = ac::KeptShadow(PlanesFor(vp), p, radius, down, ac::ShadowReach(down));
+          cast = ac::KeptShadow(PlanesFor(vp), p, radius, down, reach);
         }
       }
       if (Trace().on) {
