@@ -262,8 +262,10 @@ inline void ParseIni(State& st, const std::string& host_path) {
           char* next = nullptr;
           unsigned long gid = std::strtoul(p, &next, 16);
           if (next == p) break;
-          if (gid < static_cast<unsigned long>(kGlyphMapSize)) a.glyph_map[gid] = cell;
-          a.has_glyphs = true;  // only a glyph that actually parsed
+          if (gid < static_cast<unsigned long>(kGlyphMapSize)) {
+            a.glyph_map[gid] = cell;
+            a.has_glyphs = true;  // only a glyph actually stored
+          }
           ++cell;
           p = next;
         }
