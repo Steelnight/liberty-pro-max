@@ -310,6 +310,10 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_colour_filter_test tests/colour_filter_test.cpp)
   target_include_directories(gtaiv_colour_filter_test PRIVATE src)
   add_test(NAME colour_filter COMMAND gtaiv_colour_filter_test)
+  # Now playing's track title and label key (src/now_playing_text.h).
+  add_executable(gtaiv_now_playing_text_test tests/now_playing_text_test.cpp)
+  target_include_directories(gtaiv_now_playing_text_test PRIVATE src)
+  add_test(NAME now_playing_text COMMAND gtaiv_now_playing_text_test)
   # A siren bulb's light (src/siren_lights.h).
   add_executable(gtaiv_siren_lights_test tests/siren_lights_test.cpp)
   target_include_directories(gtaiv_siren_lights_test PRIVATE src)
