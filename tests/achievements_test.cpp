@@ -9,7 +9,10 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <thread>
+#include <vector>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
@@ -132,19 +135,64 @@ int main() {
   EXPECT(low == 0xD53E8000u);
   EXPECT(high == 0x019DB1DEu);
 
-  // A file that is not ours is moved aside, not parsed as unlocks.
+  // A file that is not ours is left in place, not parsed as unlocks, and
+  // saving into it is blocked (its bytes are the only copy of whatever
+  // they are). Removing it is the player's way back to an empty store.
   {
     std::ofstream out(path);
     out << "this is not the list";
   }
   Store broken = Store::Load(path);
   EXPECT(broken.unlocks().empty());
-  EXPECT(!broken.save_blocked);
-  EXPECT(Read(path + ".bak") == "this is not the list");
-  EXPECT(broken.Add(2, 1'700'000'200));
-  EXPECT(broken.Save());
+  EXPECT(broken.save_blocked);
+  EXPECT(Read(path) == "this is not the list");
+  EXPECT(Read(path + ".bak").empty());
+  EXPECT(!broken.Add(2, 1'700'000'200));
+  EXPECT(!broken.Save());
+  EXPECT(Read(path) == "this is not the list");
+  std::remove(path.c_str());
+  Store fresh = Store::Load(path);
+  EXPECT(!fresh.save_blocked);
+  EXPECT(fresh.Add(2, 1'700'000'200));
+  EXPECT(fresh.Save());
   EXPECT(Read(path).find("\"id\": 2") != std::string::npos);
   EXPECT(Read(save) == "save-bytes");
+
+  // A present file that cannot be read is not a missing one: blocked,
+  // and left alone.
+  if (::geteuid() != 0) {
+    EXPECT(::chmod(path.c_str(), 0) == 0);
+    Store unreadable = Store::Load(path);
+    EXPECT(unreadable.unlocks().empty());
+    EXPECT(unreadable.save_blocked);
+    EXPECT(::chmod(path.c_str(), 0644) == 0);
+    EXPECT(Read(path).find("\"id\": 2") != std::string::npos);
+  }
+
+  // An empty file is a missing one for practical purposes: nothing in
+  // it to lose, so saving into it is allowed.
+  {
+    const std::string empty = dir + "/empty.json";
+    { std::ofstream out(empty); }
+    Store s = Store::Load(empty);
+    EXPECT(!s.save_blocked);
+    EXPECT(s.Add(3, 1'700'000'400));
+    EXPECT(s.Save());
+    EXPECT(Store::Load(empty).IsUnlocked(3));
+  }
+
+  // A directory at the store's path is present-but-not-a-store: blocked
+  // (by type, not by size), and left alone.
+  {
+    const std::string dirpath = dir + "/dirpath.json";
+    EXPECT(::mkdir(dirpath.c_str(), 0755) == 0);
+    Store s = Store::Load(dirpath);
+    EXPECT(s.unlocks().empty());
+    EXPECT(s.save_blocked);
+    EXPECT(!s.Save());
+    struct stat st {};
+    EXPECT(::stat(dirpath.c_str(), &st) == 0 && S_ISDIR(st.st_mode));
+  }
 
   Store clearing = Store::Load(path);
   clearing.Clear();
@@ -152,7 +200,7 @@ int main() {
   EXPECT(Store::Load(path).unlocks().empty());
 
   // A value nested far deeper than any file this writes is refused (not
-  // parsed to a stack overflow) and kept aside as unreadable.
+  // parsed to a stack overflow) and left in place, saving blocked.
   {
     const std::string deep = dir + "/deep.json";
     const std::string text = "{\"note\": " + std::string(1'000'000, '[') + std::string(1'000'000, ']') + "}";
@@ -162,19 +210,21 @@ int main() {
     }
     const Store s = Store::Load(deep);
     EXPECT(s.unlocks().empty());
-    EXPECT(Read(deep + ".bak") == text);
+    EXPECT(s.save_blocked);
+    EXPECT(Read(deep) == text);
+    EXPECT(Read(deep + ".bak").empty());
+    std::remove(deep.c_str());
   }
 
   // Unlock times: only the exact form the writer emits is taken. A date it
   // would have normalised, trailing junk, a missing zone or a year before
-  // 1970 makes the file unreadable (kept aside), a leap day is fine.
+  // 1970 makes the file unreadable (left in place, blocked), a leap day fine.
   {
     const std::string dates = dir + "/dates.json";
     auto load = [&](const char* when) {
       { std::ofstream out(dates); out << "{\"unlocks\": [{\"id\": 1, \"unlocked_at\": \"" << when << "\"}]}"; }
       const Store s = Store::Load(dates);
       const bool ok = !s.unlocks().empty();
-      std::remove((dates + ".bak").c_str());
       std::remove(dates.c_str());
       return ok;
     };
@@ -193,8 +243,9 @@ int main() {
     }
     const Store s = Store::Load(big);
     EXPECT(s.unlocks().empty());
-    EXPECT(!Read(big + ".bak").empty());
-    std::remove((big + ".bak").c_str());
+    EXPECT(s.save_blocked);
+    EXPECT(Read(big).find("\"unlocks\": []}") != std::string::npos);  // intact, in place
+    std::remove(big.c_str());
   }
 
   // The temp file's name is the writer's own (mkstemp), not a fixed one a
@@ -302,6 +353,14 @@ int main() {
   EXPECT(next.visible && next.chime);
   EXPECT(next.detail == ToastDetail(10, "Pool Shark"));
   EXPECT(!queue.At(1000 + classic_ms + classic_ms).visible);
+  // A toast pushed at time 0 has still started (0 is a clock, not a sentinel).
+  ToastQueue zero_queue;
+  zero_queue.Push("Achievement Unlocked", ToastDetail(5, "Off The Boat"), 0);
+  EXPECT(zero_queue.At(0).visible);
+  EXPECT(!zero_queue.At(StyleDuration(Style::Classic)).visible);
+  // The enumerator buffer size saturates instead of wrapping.
+  EXPECT(EnumBufferBytes(128) == 128 * (36 + 2 * (64 + 1 + 180 + 1 + 180 + 1)));
+  EXPECT(EnumBufferBytes(0xFFFFFFFFu) == 0xFFFFFFFFu);
 
   const Pcm chime = MakeUnlockChime();
   EXPECT(chime.sample_rate == 44100);
@@ -335,6 +394,7 @@ int main() {
   else unsetenv("GTAIV_ACHIEVEMENTS");
 
   setenv("GTAIV_ACHIEVEMENTS_DIR", dir.c_str(), 1);
+  std::remove(DefaultPath().c_str());  // the fixed test dir survives between runs
   setenv("GTAIV_ACHIEVEMENTS", "0", 1);
   ResetSessionForTests();
   EXPECT(!RecordUnlock(7));
@@ -343,6 +403,42 @@ int main() {
   unsetenv("GTAIV_ACHIEVEMENT_TEST");
   EXPECT(RecordUnlock(7));
   EXPECT(!RecordUnlock(7));
+  // The store is cached per process, but a hit re-stats the file: an
+  // outside rewrite is picked up on the next call, so this process's
+  // next unlock merges with it instead of overwriting it (two
+  // instances, or an outside reset, must not lose each other's unlocks).
+  const size_t cached = CurrentUnlocked(0, 65).size();
+  EXPECT(cached >= 1);
+  {
+    Store outside = Store::Load(DefaultPath());
+    EXPECT(outside.Add(9, 1'700'000'500));
+    EXPECT(outside.Save());
+  }
+  EXPECT(RecordUnlock(8));
+  {
+    const Store merged = Store::Load(DefaultPath());
+    EXPECT(merged.IsUnlocked(7) && merged.IsUnlocked(8) && merged.IsUnlocked(9));
+  }
+  EXPECT(CurrentUnlocked(0, 65).size() == cached + 2);
+  {
+    Store outside = Store::Load(DefaultPath());
+    outside.Clear();
+    EXPECT(outside.Save());
+  }
+  EXPECT(CurrentUnlocked(0, 65).size() == 0);  // reloaded from disk, not the stale cache
+  ResetSessionForTests();
+  EXPECT(CurrentUnlocked(0, 65).size() == 0);
+  EXPECT(RecordUnlock(7));  // and recorded again
+  // A blocked store is not cached: moving the bad file aside recovers on
+  // the next unlock, with no reset (as the log message promises).
+  {
+    std::ofstream bad(DefaultPath(), std::ios::trunc);
+    bad << "not a store\n";
+  }
+  ResetSessionForTests();
+  EXPECT(!RecordUnlock(8));
+  std::remove(DefaultPath().c_str());
+  EXPECT(RecordUnlock(7));
   // The load presents long before the city. A toast queued then stays
   // queued, and starts kAfterSceneMs after the first scene.
   EXPECT(!PresentToastAt(false, 1000).visible);
@@ -373,6 +469,32 @@ int main() {
   EXPECT(vehicle.headline == "Entered");
   EXPECT(vehicle.detail == "Infernus");
   EXPECT(Read(DefaultPath()) == before_vehicle);
+  // Concurrent unlocks, enumerator pages and toast presents: every unlock
+  // lands in the file exactly once (run under ThreadSanitizer to prove
+  // the locking; see the item's proof in the commit history).
+  {
+    ResetSessionForTests();  // threads race the first load, not just the cache hits
+    constexpr uint32_t kThreads = 4, kPerThread = 10;
+    std::vector<std::thread> threads;
+    for (uint32_t t = 0; t < kThreads; t++)
+      threads.emplace_back([t] {
+        for (uint32_t i = 0; i < kPerThread; i++) RecordUnlock(1000 + t * kPerThread + i);
+      });
+    for (int t = 0; t < 2; t++)
+      threads.emplace_back([] {
+        for (int i = 0; i < 50; i++) {
+          (void)CurrentUnlocked(0, 65);
+          (void)PresentToastAt(true, 200000 + i * 1000);
+        }
+      });
+    for (std::thread& th : threads) th.join();
+    const Store done = Store::Load(DefaultPath());
+    bool all = true;
+    for (uint32_t id = 1000; id < 1000 + kThreads * kPerThread; id++) all &= done.IsUnlocked(id);
+    EXPECT(all);
+    EXPECT(CurrentUnlocked(0, 200).size() >= kThreads * kPerThread);
+    ResetSessionForTests();
+  }
   unsetenv("GTAIV_ACHIEVEMENT_STYLE");
   unsetenv("GTAIV_ACHIEVEMENT_TEST");
   unsetenv("GTAIV_ACHIEVEMENTS_DIR");

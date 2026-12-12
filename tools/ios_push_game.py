@@ -16,6 +16,7 @@ Finished items are recorded in a state file next to this script's output
 (STATE), so a rerun continues where it stopped. Use the cable: over Wi-Fi it
 crawls.
 """
+import hashlib
 import os
 import shutil
 import subprocess
@@ -70,6 +71,38 @@ def plan(src, rel):
         yield from plan(src, os.path.join(rel, name))
 
 
+def state_scope(src, device, app, dest):
+    """Which transfer a state file belongs to: one run's leftovers must not
+    read as another source/device/app/destination's finished items."""
+    return hashlib.sha256("\n".join([src, device, app, dest]).encode()).hexdigest()
+
+
+def read_state(path, scope):
+    """The items a previous run of this same transfer finished.
+
+    A foreign scope (or a legacy headerless file) starts over. A last line
+    with no newline is a torn write from a killed run: it is dropped (the
+    item is sent again) instead of poisoning the next append."""
+    header = f"#scope {scope}"
+    if not os.path.exists(path):
+        with open(path, "w") as f:
+            f.write(header + "\n")
+        return set()
+    with open(path) as f:
+        text = f.read()
+    lines = text.splitlines()
+    if not lines or lines[0] != header:
+        with open(path, "w") as f:
+            f.write(header + "\n")
+        return set()
+    body = [line for line in lines[1:] if line]
+    if text and not text.endswith("\n"):
+        body = body[:-1]
+        with open(path, "w") as f:
+            f.write(header + "\n" + "".join(line + "\n" for line in body))
+    return set(body)
+
+
 def main():
     src, device = os.path.realpath(sys.argv[1]), sys.argv[2]
     app = sys.argv[3]
@@ -78,15 +111,16 @@ def main():
     # PARALLEL=n copies at once: devicectl sends one file at a time through
     # its tunnel (about 5 MB/s to an Apple TV on Ethernet), not the link's.
     parallel = int(os.environ.get("PARALLEL", "1"))
-    done = set()
-    if os.path.exists(state):
-        with open(state) as f:
-            done = set(line.rstrip("\n") for line in f)
+    done = read_state(state, state_scope(src, device, app, dest))
     try:
         items = [it for e in ENTRIES if os.path.exists(os.path.join(src, e)) for it in plan(src, e)]
     except OSError as e:
         print(f"STOP: cannot read {e.filename}: {e.strerror} (give it read access, then run this again)",
               flush=True)
+        sys.exit(1)
+    if not items:
+        # Nothing to send is not a finished copy: never mark it ready.
+        print(f"STOP: nothing in {src} to send (none of {', '.join(ENTRIES)} has files)", flush=True)
         sys.exit(1)
     total = sum(size for _, size in items)
     sent = [sum(size for item, size in items if item in done)]
@@ -128,7 +162,8 @@ def main():
             with open(state, "a") as f:
                 f.write(item + "\n")
             sent[0] += size
-            print(f"ok {sent[0] * 100 // total}% {sent[0] >> 20}/{total >> 20} MB  {item}", flush=True)
+            percent = sent[0] * 100 // total if total else 100  # a zero-byte-only plan
+            print(f"ok {percent}% {sent[0] >> 20}/{total >> 20} MB  {item}", flush=True)
 
     with ThreadPoolExecutor(max_workers=parallel) as pool:
         list(pool.map(send, [it for it in items if it[0] not in done]))

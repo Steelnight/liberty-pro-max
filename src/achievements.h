@@ -108,8 +108,10 @@ struct Unlock {
   int64_t unlocked_at = 0;  // unix seconds, UTC
 };
 
-// One achievements.json. Load of a missing file is an empty store. A file
-// that is not ours is renamed aside (.bak) and not overwritten.
+// One achievements.json. Load never touches the file: a missing (or
+// empty) file is an empty store; a file that is not ours, or cannot be
+// read, leaves save_blocked set (Save and Add refuse) and stays in place
+// for the player to inspect or remove.
 class Store {
  public:
   std::string path;
@@ -177,7 +179,7 @@ void UnixToFileTime(int64_t unix_sec, uint32_t* low, uint32_t* high);
 // ~/Library/Application Support/gtaiv.
 std::string DefaultPath();
 
-// GTAIV_ACHIEVEMENTS, on when unset. The launcher sets it.
+// GTAIV_ACHIEVEMENTS, off when unset. The launcher sets it.
 bool Enabled();
 
 // The in-game side. RecordUnlock persists a new id and queues its toast.
@@ -222,6 +224,7 @@ class ToastQueue {
     Style style = Style::Classic;
     int points = -1;
     int64_t start_ms = 0;
+    bool started = false;  // start_ms is a clock that can read 0: not a sentinel
     bool chimed = false;
   };
   std::vector<Item> q_;

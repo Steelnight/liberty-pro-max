@@ -43,6 +43,42 @@ void TestGameProfileFolder() {
   EXPECT(!IsGameProfileFolder(""));
 }
 
+void TestSaveNames() {
+  using save_paths::IsSaveName;
+  EXPECT(IsSaveName("SGTA400"));
+  EXPECT(IsSaveName("SGTA412"));
+  EXPECT(IsSaveName("sgta405"));
+  EXPECT(!IsSaveName("SGTA4"));
+  EXPECT(!IsSaveName("SGTA4001"));
+  EXPECT(!IsSaveName("SGTA40a"));
+  EXPECT(!IsSaveName("SGTA411.json"));
+  EXPECT(!IsSaveName("SGTA401.part"));  // a sync's temp copy is no save
+  EXPECT(!IsSaveName("SGTA401.sync"));
+  EXPECT(!IsSaveName("ControlMap.dat"));
+  EXPECT(!IsSaveName("SGTA300"));
+  EXPECT(!IsSaveName(""));
+}
+
+// An empty file with a save's name (a copy cut short) is no save.
+void TestSaveFiles() {
+  using save_paths::IsSave;
+  EXPECT(IsSave("SGTA400", 1977934));
+  EXPECT(IsSave("SGTA401", 1));
+  EXPECT(!IsSave("SGTA400", 0));
+  EXPECT(!IsSave("ControlMap.dat", 756));
+}
+
+// What the syncs copy: saves by the strict rule, plus the controls file.
+void TestSyncedNames() {
+  using save_paths::IsSyncedName;
+  EXPECT(IsSyncedName("SGTA414"));
+  EXPECT(IsSyncedName("ControlMap.dat"));
+  EXPECT(!IsSyncedName("SGTA401 2"));  // iCloud's clash rename canonicalises first
+  EXPECT(!IsSyncedName("SGTA401.json"));
+  EXPECT(!IsSyncedName("controlmap.dat"));
+  EXPECT(!IsSyncedName(""));
+}
+
 // The folder ends in the game's savegames, under the guest's C: drive.
 void TestSavesFolder() {
   constexpr std::string_view rel = save_paths::kSavesRel;
@@ -58,6 +94,9 @@ static_assert(save_paths::IsProfileFolder(save_paths::kGameProfile), "the game's
 int main() {
   TestProfileFolders();
   TestGameProfileFolder();
+  TestSaveNames();
+  TestSaveFiles();
+  TestSyncedNames();
   TestSavesFolder();
   if (g_failures) {
     std::fprintf(stderr, "save_paths_test: %d failed\n", g_failures);

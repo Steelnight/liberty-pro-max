@@ -118,12 +118,19 @@ void TrainPlaces() {
   const uint32_t pool = Rd32(kVehiclePool);
   if (pool) {
     const uint32_t cars = Rd32(pool), flags = Rd32(pool + 4), count = Rd32(pool + 8), stride = Rd32(pool + 0xC);
-    for (uint32_t i = 0; i < count && i < 4096 && cars && flags; i++) {
+    const uint32_t n = count < 4096 ? count : 4096;
+    for (uint32_t i = 0; i < n && cars && flags; i++) {
       if (Rd8(flags + i) & 0x80) continue;
-      const uint32_t car = cars + i * stride;
+      // The pool's stride taken as it comes would wrap cars + i*stride to
+      // any guest address (and stride 0 would repeat car 0): the checked
+      // address keeps the type word in guest space, and no later car can
+      // fit once one is past it (stride > 0 there).
+      uint32_t car;
+      if (!rl::TrainCarAddress(cars, i, stride, &car)) break;
       if (Rd32(car + 0x1354) != 3) continue;
       const uint32_t matrix = Rd32(car + 0x20);
-      const uint32_t at = matrix ? matrix + 0x30 : car + 0x10;
+      uint32_t at;
+      if (!rl::PlaceAddress(matrix, car, &at)) continue;
       places.insert(places.end(), {ReadF32(at), ReadF32(at + 4), ReadF32(at + 8), 13.0f, 4.0f});
     }
   }

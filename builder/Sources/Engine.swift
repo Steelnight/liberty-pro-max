@@ -3,6 +3,7 @@
 // puts Liberty Pro Max.app in Applications.
 
 import AppKit
+import Darwin
 import Foundation
 
 enum Check: Equatable {
@@ -13,6 +14,66 @@ enum Check: Equatable {
 struct Failure: LocalizedError {
   let errorDescription: String?
   init(_ s: String) { errorDescription = s }
+}
+
+/// Puts the built app at `dest`: the copy lands beside dest first (so a
+/// failed copy leaves dest untouched), the app already there is set
+/// aside, and the copy renamed in. The swap is two renames, so a crash
+/// between them can still strand hidden copies beside dest; stale ones
+/// from earlier runs are swept at the start (under the install lock, so
+/// a concurrent install's copies are never swept).
+func installApp(staged: URL, dest: URL) throws {
+  let fm = FileManager.default
+  let parent = dest.deletingLastPathComponent()
+  // One install at a time into this destination (a GUI Builder and a
+  // headless --build can race): flock on a lock file beside dest.
+  let lockPath = parent.appendingPathComponent(".\(dest.lastPathComponent).install-lock")
+  if !fm.fileExists(atPath: lockPath.path) { fm.createFile(atPath: lockPath.path, contents: nil) }
+  let lock = try FileHandle(forUpdating: lockPath)
+  flock(lock.fileDescriptor, LOCK_EX)
+  defer {
+    flock(lock.fileDescriptor, LOCK_UN)
+    try? lock.close()
+  }
+  let newPrefix = ".\(dest.lastPathComponent).new-", oldPrefix = ".\(dest.lastPathComponent).old-"
+  for name in (try? fm.contentsOfDirectory(atPath: parent.path)) ?? []
+  where name.hasPrefix(newPrefix) || name.hasPrefix(oldPrefix) {
+    try? fm.removeItem(at: parent.appendingPathComponent(name))
+  }
+  let fresh = parent.appendingPathComponent(newPrefix + UUID().uuidString)
+  do {
+    try fm.copyItem(at: staged, to: fresh)
+  } catch {
+    try? fm.removeItem(at: fresh)
+    throw error
+  }
+  var aside: URL?
+  if fm.fileExists(atPath: dest.path) {
+    let old = parent.appendingPathComponent(oldPrefix + UUID().uuidString)
+    do {
+      try fm.moveItem(at: dest, to: old)
+      aside = old
+    } catch {
+      try? fm.removeItem(at: fresh)
+      throw error
+    }
+  }
+  do {
+    try fm.moveItem(at: fresh, to: dest)
+  } catch let swapError {
+    if let aside {
+      do {
+        try fm.moveItem(at: aside, to: dest)
+      } catch let restoreError {
+        throw Failure("Installing Liberty Pro Max failed (\(swapError.localizedDescription)) and the previous "
+          + "app could not be put back (\(restoreError.localizedDescription)). The previous app is at "
+          + "\(aside.path); the new one at \(fresh.path).")
+      }
+    }
+    try? fm.removeItem(at: fresh)
+    throw swapError
+  }
+  if let aside { try? fm.removeItem(at: aside) }
 }
 
 @MainActor
@@ -356,8 +417,7 @@ final class Engine: ObservableObject {
         try fm.createDirectory(at: mine, withIntermediateDirectories: true)
         dest = mine.appendingPathComponent(Kit.appName)
       }
-      if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-      try fm.copyItem(at: staged, to: dest)
+      try installApp(staged: staged, dest: dest)
       try? fm.removeItem(at: work)
       return dest
     }.value

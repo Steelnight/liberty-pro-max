@@ -375,6 +375,11 @@ static NSString* AchievementGameTitle(gtaiv::achievements::Game game) {
   void (^apply)(NSModalResponse) = ^(NSModalResponse response) {
     if (response != NSAlertFirstButtonReturn) return;
     auto store = gtaiv::achievements::Store::Load(gtaiv::achievements::DefaultPath());
+    if (store.save_blocked) {  // Reset is the player's consent to discard the unreadable store
+      std::fprintf(stderr, "achievement: removing the unreadable store %s to reset\n", store.path.c_str());
+      std::remove(store.path.c_str());
+      store = gtaiv::achievements::Store::Load(gtaiv::achievements::DefaultPath());
+    }
     store.Clear();
     if (!store.Save()) {
       std::fprintf(stderr, "achievement: could not reset %s\n", store.path.c_str());

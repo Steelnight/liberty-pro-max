@@ -55,7 +55,16 @@ INSN = re.compile(r'^\s*([0-9a-f]+):\s+(.*)$')
 
 def bound(prev, reg):
     """Number of entries from the cmp/ja just before the jump, or None."""
-    if not prev or not prev[-1].startswith('ja'):
+    # ja jumps when reg > N (N+1 entries); jae when reg >= N (N entries).
+    # Treating jae as ja reads one entry past the table (TOOLS-14).
+    if not prev:
+        return None
+    cc = prev[-1].split()[0] if prev[-1].split() else ''
+    if cc == 'ja':
+        extra = 1
+    elif cc == 'jae':
+        extra = 0
+    else:
         return None
     pushed = {}
     for i, text in enumerate(prev[:-1]):
@@ -67,10 +76,10 @@ def bound(prev, reg):
     for text in reversed(prev[:-1]):
         m = CMP_IMM.search(text)
         if m and m.group(2) == reg:
-            return int(m.group(1), 16) + 1
+            return int(m.group(1), 16) + extra
         m = CMP_REG.search(text)  # AT&T: cmpl %src, %dst compares dst with src
         if m and m.group(2) == reg and m.group(1) in pushed:
-            return pushed[m.group(1)] + 1
+            return pushed[m.group(1)] + extra
     return None
 
 

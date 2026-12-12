@@ -470,12 +470,16 @@ void GameChecks(const char* game) {
 
 }  // namespace
 
-int main() {
-  SyntheticChecks();
+int main(int argc, char** argv) {
+  const bool game_only = argc > 1 && std::string(argv[1]) == "--game-only";
+  if (argc > 1 && !game_only) return 2;  // an unknown argument must not pass as a full run
+  if (!game_only) SyntheticChecks();
   if (const char* game = std::getenv("GTAIV_GAME_DIR"); game && *game)
     GameChecks(game);
-  else
+  else {
     std::printf("skipped the game's shaders: GTAIV_GAME_DIR not set\n");
+    if (game_only) return 77;  // ctest: Skipped (SKIP_RETURN_CODE on the *_game tests)
+  }
   if (failures) return 1;
   std::puts("forward shadow patch: ok");
   return 0;

@@ -432,7 +432,52 @@ int64_t SteadyMs() {
       .count();
 }
 
+// A store file's identity at publish time: presence, mtime (sec+nsec),
+// size and inode. A cache hit re-stats and reloads on any change, so an
+// outside rewrite (another instance, the launcher's reset) is picked up
+// instead of being overwritten by the stale cache on the next unlock.
+struct CacheStat {
+  bool present = false;
+  int64_t mtime_sec = 0;
+  int64_t mtime_nsec = 0;
+  int64_t size = 0;
+  uint64_t inode = 0;
+  bool operator==(const CacheStat&) const = default;
+};
+
+CacheStat StatOf(const std::string& path) {
+  CacheStat s;
+  struct stat st {};
+  if (::stat(path.c_str(), &st) != 0) return s;
+  s.present = true;
+#if defined(__APPLE__)
+  s.mtime_sec = st.st_mtimespec.tv_sec;
+  s.mtime_nsec = st.st_mtimespec.tv_nsec;
+#else
+  s.mtime_sec = st.st_mtim.tv_sec;
+  s.mtime_nsec = st.st_mtim.tv_nsec;
+#endif
+  s.size = st.st_size;
+  s.inode = st.st_ino;
+  return s;
+}
+
 std::mutex g_mu;
+// Serializes RecordUnlock's load-add-save cycle only. The disk work in it
+// (read, fsync, rename) so blocks another unlock, never the render
+// thread's toast path or an enumerator page: those take g_mu alone and
+// copy the cached store (below) under it.
+std::mutex g_store_mu;
+// The store as last loaded from disk or saved by this process: an
+// enumerator page copies it instead of re-reading and re-parsing
+// achievements.json under g_mu (the old per-page Load). g_cache_stat is
+// the file's identity when the cache was published; a hit re-stats and
+// reloads if the file changed, appeared or disappeared outside.
+// ResetSessionForTests clears the cache.
+Store g_cache;
+CacheStat g_cache_stat;
+bool g_cache_loaded = false;
+uint64_t g_generation = 0;  // bumped by ResetSessionForTests and by a mid-cycle reset (see CachedStore)
 ToastQueue g_queue;
 struct PendingToast {
   Style style = Style::Classic;
@@ -803,22 +848,32 @@ ToastCopy CopyFor(Style style, int points, const std::string& name, const std::s
 }
 
 Store Store::Load(const std::string& path) {
+  // Load never touches the file. Missing (or empty): an empty store the
+  // player may save into. Present but unreadable or unparsable: an empty
+  // store with saving blocked (Save/Add refuse), the file left in place
+  // for the player to inspect, move or delete - overwriting it would
+  // destroy the only copy of whatever is in it.
   Store store;
   store.path = path;
+  struct stat st {};
+  if (::stat(path.c_str(), &st) != 0) return store;
+  if (!S_ISREG(st.st_mode)) {  // a directory, a FIFO (fopen would block), ...: not a store
+    store.save_blocked = true;
+    std::fprintf(stderr,
+                 "achievement: %s is not a regular file; left in place, saves are blocked until it is moved or "
+                 "deleted\n",
+                 path.c_str());
+    return store;
+  }
   bool too_big = false;
   const std::string text = ReadAll(path, &too_big);
-  if (text.empty() && !too_big) return store;
+  if (text.empty() && !too_big && st.st_size == 0) return store;
   std::vector<Unlock> rows;
-  if (too_big || !ParseUnlocks(text, &rows)) {
-    const std::string bak = path + ".bak";
-    if (std::rename(path.c_str(), bak.c_str()) != 0) {
-      store.save_blocked = true;
-      std::fprintf(stderr, "achievement: %s is not a list this build can read, and it could not be moved aside\n",
-                   path.c_str());
-    } else {
-      std::fprintf(stderr, "achievement: %s is not a list this build can read; kept as %s\n", path.c_str(),
-                   bak.c_str());
-    }
+  if (text.empty() || too_big || !ParseUnlocks(text, &rows)) {
+    store.save_blocked = true;
+    std::fprintf(stderr,
+                 "achievement: %s %s; left in place, saves are blocked until it is moved or deleted\n",
+                 path.c_str(), text.empty() && !too_big ? "could not be read" : "is not a list this build can read");
     return store;
   }
   store.unlocks_ = std::move(rows);
@@ -926,7 +981,10 @@ uint32_t EnumBufferBytes(uint32_t count) {
   // strings sit after the rows, in the same buffer the caller allocates
   // from the size reported here: label, description, unachieved.
   const uint32_t chars = EnumLabelChars() + 1 + EnumDescriptionChars() + 1 + EnumDescriptionChars() + 1;
-  return count * (36u + chars * 2u);
+  // Saturate, not wrap: a count near UINT32_MAX must not report a small
+  // buffer (xlive caps the count today; this keeps the arithmetic honest).
+  const uint64_t bytes = uint64_t(count) * (36u + chars * 2u);
+  return bytes > 0xFFFFFFFFu ? 0xFFFFFFFFu : uint32_t(bytes);
 }
 
 void UnixToFileTime(int64_t unix_sec, uint32_t* low, uint32_t* high) {
@@ -956,15 +1014,61 @@ std::string DefaultPath() {
 
 bool Enabled() { return OptionOn("GTAIV_ACHIEVEMENTS", false); }
 
+// The store as loaded/saved by this process (g_cache above): the cache
+// under g_mu on a hit whose file still stats as it did at publish (a
+// changed file reloads), a disk Load without it on a miss, published
+// unless another caller (or a reset, by generation) beat us to it. A
+// blocked store is never cached: the next call re-reads, so moving the
+// file aside as the log says recovers without a restart.
+Store CachedStore() {
+  for (;;) {
+    uint64_t gen;
+    {
+      std::lock_guard<std::mutex> lock(g_mu);
+      if (g_cache_loaded) {
+        if (StatOf(g_cache.path.empty() ? DefaultPath() : g_cache.path) == g_cache_stat) return g_cache;
+        g_cache_loaded = false;  // changed outside (or appeared/disappeared): reload below
+        g_cache_stat = {};
+      }
+      gen = g_generation;
+    }
+    const std::string path = DefaultPath();
+    const CacheStat before = StatOf(path);
+    Store store = Store::Load(path);
+    const CacheStat after = StatOf(path);
+    if (before != after) continue;  // changed while reading: re-read, so the snapshot matches the content
+    {
+      std::lock_guard<std::mutex> lock(g_mu);
+      if (g_cache_loaded) continue;  // another caller published: the hit path stat-checks it
+      if (gen != g_generation) continue;  // reset mid-load: re-read, lock released by the retry
+      if (!store.save_blocked) {
+        g_cache = store;
+        g_cache_stat = after;
+        g_cache_loaded = true;
+      }
+      return store;
+    }
+  }
+}
+
 std::vector<EnumItem> CurrentUnlocked(uint32_t start, uint32_t count) {
-  std::lock_guard<std::mutex> lock(g_mu);
-  return UnlockedSlice(Store::Load(DefaultPath()), start, count);
+  return UnlockedSlice(CachedStore(), start, count);
 }
 
 bool RecordUnlock(uint32_t id) {
   if (!Enabled() || id == 0) return false;
-  std::lock_guard<std::mutex> lock(g_mu);
-  Store store = Store::Load(DefaultPath());
+  std::lock_guard<std::mutex> cycle(g_store_mu);
+  uint64_t gen;
+  {
+    std::lock_guard<std::mutex> lock(g_mu);
+    gen = g_generation;
+  }
+  Store store = CachedStore();
+  if (store.save_blocked) {
+    LogLine("achievement: unlock %u not recorded: the store at %s is blocked (see above)\n", id,
+            store.path.c_str());
+    return false;
+  }
   const int64_t now = static_cast<int64_t>(std::time(nullptr));
   if (!store.Add(id, now)) return false;
   if (!store.Save()) {
@@ -976,7 +1080,24 @@ bool RecordUnlock(uint32_t id) {
   const std::string description = known ? known->description : "";
   const int points = known ? known->points : -1;
   const PendingToast item = MakeToast(CurrentStyle(), points, name, description, false);
-  EnqueueLocked(item, SteadyMs());
+  {
+    std::lock_guard<std::mutex> lock(g_mu);
+    if (gen == g_generation) {
+      g_cache = store;
+      g_cache_stat = StatOf(store.path);
+      g_cache_loaded = true;
+      EnqueueLocked(item, SteadyMs());
+    } else {
+      // A reset landed mid-cycle: the saved file stands; drop any cache a
+      // concurrent load published under the new generation (it may
+      // predate this save) and bump the generation so a delayed publisher
+      // that captured the new generation also retries against the saved
+      // file instead of re-sticking its pre-save snapshot.
+      g_cache_loaded = false;
+      g_cache_stat = {};
+      g_generation++;
+    }
+  }
   LogLine("achievement: unlocked %u %s\n", id, item.line2.c_str());
   return true;
 }
@@ -999,7 +1120,10 @@ void ToastQueue::Push(Style style, int points, std::string line1, std::string li
   item.line1 = std::move(line1);
   item.line2 = std::move(line2);
   item.line3 = std::move(line3);
-  if (q_.empty()) item.start_ms = now_ms;
+  if (q_.empty()) {
+    item.started = true;
+    item.start_ms = now_ms;
+  }
   q_.push_back(std::move(item));
 }
 
@@ -1007,12 +1131,18 @@ ToastFrame ToastQueue::At(int64_t now_ms) {
   ToastFrame frame;
   while (!q_.empty()) {
     Item& item = q_.front();
-    if (item.start_ms == 0) item.start_ms = now_ms;
+    if (!item.started) {
+      item.started = true;
+      item.start_ms = now_ms;
+    }
     if (now_ms < item.start_ms) now_ms = item.start_ms;
     const int64_t elapsed = now_ms - item.start_ms;
     if (elapsed >= StyleDuration(item.style)) {
       q_.erase(q_.begin());
-      if (!q_.empty() && q_.front().start_ms == 0) q_.front().start_ms = now_ms;
+      if (!q_.empty() && !q_.front().started) {
+        q_.front().started = true;
+        q_.front().start_ms = now_ms;
+      }
       continue;
     }
     const Motion motion = MotionAt(item.style, elapsed);
@@ -1080,6 +1210,10 @@ Pcm MakeUnlockChime() {
 
 void ResetSessionForTests() {
   std::lock_guard<std::mutex> lock(g_mu);
+  g_cache = Store{};
+  g_cache_stat = {};
+  g_cache_loaded = false;
+  g_generation++;
   g_queue.Clear();
   g_waiting.clear();
   g_test_armed = false;

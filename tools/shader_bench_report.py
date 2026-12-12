@@ -170,27 +170,38 @@ def _fmt(v, digits=1):
     return str(v)
 
 
+def _dig(s, *keys):
+    """s[keys...] through nested dicts, or None where an older summary
+    predates a field (a table over mixed-age summaries must not KeyError)."""
+    cur = s
+    for k in keys:
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(k)
+    return cur
+
+
 def _archive(s, key):
     """The whole run's archive figure (none: no archive in the log, or a
     summary from before the archive)."""
-    a = s["all"].get("archive")
-    return a[key] if a and a["reports"] else None
+    a = _dig(s, "all", "archive")
+    return a.get(key) if a and a.get("reports") else None
 
 
 ROWS = [
-    ("time to first scene (s)", lambda s: s["first_scene_s"]),
-    ("MSL from earlier runs", lambda s: s["msl_from_earlier_runs"]),
-    ("pipelines >= 20 ms (all)", lambda s: s["all"]["compiles_slow"]),
-    ("worst pipeline ms (all)", lambda s: s["all"]["compile_worst_ms"]),
-    ("pipelines >= 20 ms (scene)", lambda s: s["scene"]["compiles_slow"]),
-    ("worst pipeline ms (scene)", lambda s: s["scene"]["compile_worst_ms"]),
-    ("PERF shaders", lambda s: s["all"]["perf"]["shaders"]),
-    ("PERF shader ms", lambda s: s["all"]["perf"]["shader_ms"]),
-    ("PERF MSL compiles", lambda s: s["all"]["perf"]["msl_compiles"]),
-    ("PERF pipelines while drawing", lambda s: s["all"]["perf"]["pipelines_while_drawing"]),
-    ("PERF pipeline ms", lambda s: s["all"]["perf"]["pipeline_ms"]),
-    ("PERF pipeline max ms", lambda s: s["all"]["perf"]["pipeline_max_ms"]),
-    ("PERF built ahead used", lambda s: s["all"]["perf"]["built_ahead_used"]),
+    ("time to first scene (s)", lambda s: _dig(s, "first_scene_s")),
+    ("MSL from earlier runs", lambda s: _dig(s, "msl_from_earlier_runs")),
+    ("pipelines >= 20 ms (all)", lambda s: _dig(s, "all", "compiles_slow")),
+    ("worst pipeline ms (all)", lambda s: _dig(s, "all", "compile_worst_ms")),
+    ("pipelines >= 20 ms (scene)", lambda s: _dig(s, "scene", "compiles_slow")),
+    ("worst pipeline ms (scene)", lambda s: _dig(s, "scene", "compile_worst_ms")),
+    ("PERF shaders", lambda s: _dig(s, "all", "perf", "shaders")),
+    ("PERF shader ms", lambda s: _dig(s, "all", "perf", "shader_ms")),
+    ("PERF MSL compiles", lambda s: _dig(s, "all", "perf", "msl_compiles")),
+    ("PERF pipelines while drawing", lambda s: _dig(s, "all", "perf", "pipelines_while_drawing")),
+    ("PERF pipeline ms", lambda s: _dig(s, "all", "perf", "pipeline_ms")),
+    ("PERF pipeline max ms", lambda s: _dig(s, "all", "perf", "pipeline_max_ms")),
+    ("PERF built ahead used", lambda s: _dig(s, "all", "perf", "built_ahead_used")),
     ("archive shards", lambda s: _archive(s, "shards")),
     ("archive found", lambda s: _archive(s, "found")),
     ("archive missed", lambda s: _archive(s, "missed")),
@@ -199,13 +210,13 @@ ROWS = [
     ("archive to add", lambda s: _archive(s, "to_add")),
     ("archive last save ms", lambda s: _archive(s, "last_save_ms")),
     ("archive last save MB", lambda s: _archive(s, "last_save_mb")),
-    ("hitches >= 50 ms (all)", lambda s: s["all"]["hitches"]),
-    ("worst hitch ms (all)", lambda s: s["all"]["hitch_worst_ms"]),
-    ("hitches >= 50 ms (scene)", lambda s: s["scene"]["hitches"]),
-    ("worst hitch ms (scene)", lambda s: s["scene"]["hitch_worst_ms"]),
-    ("fps p1 (scene reports)", lambda s: s["scene"]["fps_p1"]),
-    ("fps median (scene reports)", lambda s: s["scene"]["fps_median"]),
-    ("worst interval p99 ms (scene)", lambda s: s["scene"]["interval_p99_worst_ms"]),
+    ("hitches >= 50 ms (all)", lambda s: _dig(s, "all", "hitches")),
+    ("worst hitch ms (all)", lambda s: _dig(s, "all", "hitch_worst_ms")),
+    ("hitches >= 50 ms (scene)", lambda s: _dig(s, "scene", "hitches")),
+    ("worst hitch ms (scene)", lambda s: _dig(s, "scene", "hitch_worst_ms")),
+    ("fps p1 (scene reports)", lambda s: _dig(s, "scene", "fps_p1")),
+    ("fps median (scene reports)", lambda s: _dig(s, "scene", "fps_median")),
+    ("worst interval p99 ms (scene)", lambda s: _dig(s, "scene", "interval_p99_worst_ms")),
 ]
 
 
@@ -216,9 +227,9 @@ def table(summaries):
     out = ["".ljust(width) + "".join("  " + h.rjust(c) for h, c in zip(heads, cols))]
     for name, get in ROWS:
         out.append(name.ljust(width) + "".join("  " + _fmt(get(s)).rjust(c) for s, c in zip(summaries, cols)))
-    notes = sorted({s["scene_marker"] for s in summaries})
+    notes = sorted({s.get("scene_marker", "(older summary)") for s in summaries})
     out.append(f"(scene from: {', '.join(notes)})")
-    if any(s["farm_interrupted"] for s in summaries):
+    if any(s.get("farm_interrupted", False) for s in summaries):
         out.append("WARNING: the farm stopped a measurement and started it again: not comparable")
     return "\n".join(out)
 
@@ -231,7 +242,10 @@ def main(argv=None):
     ap.add_argument("--table", nargs="+", metavar="SUMMARY_JSON", help="a table of earlier summaries")
     o = ap.parse_args(argv)
     if o.table:
-        summaries = [json.load(open(p)) for p in o.table]
+        summaries = []
+        for p in o.table:
+            with open(p) as f:
+                summaries.append(json.load(f))
     elif o.logs:
         summaries = []
         for p in o.logs:

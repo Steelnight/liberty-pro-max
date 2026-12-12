@@ -297,6 +297,23 @@ void CountChecks() {
   Check(rl::ClampCount(641) == 640 && rl::ClampCount(0x7FFFFFFF) == 640, "count: at most a buffer's 640");
 }
 
+void TrainChecks() {
+  uint32_t car = 0, at = 0;
+  Check(rl::TrainCarAddress(0x10000000, 3, 0x200, &car) && car == 0x10000600, "train car: the pool stride walks");
+  Check(!rl::TrainCarAddress(0x10000000, 0, 0, &car), "train car: stride 0 rejected");
+  Check(!rl::TrainCarAddress(0xFFFFF000, 2, 0x1000, &car), "train car: wrapping stride rejected");
+  Check(rl::TrainCarAddress(0xFFFFFFFFu - 0x1358, 0, 0x200, &car) && car == 0xFFFFFFFFu - 0x1358,
+        "train car: the type word may end at the last guest byte");
+  Check(rl::TrainCarAddress(0xFFFFECA8, 0, 0x200, &car) && car == 0xFFFFECA8,
+        "train car: the type word may end exactly at the top");
+  Check(!rl::TrainCarAddress(0xFFFFECA9, 0, 0x200, &car), "train car: one byte past rejected");
+  Check(rl::PlaceAddress(0x2000, 0x10000000, &at) && at == 0x2030, "place: the matrix's +30");
+  Check(rl::PlaceAddress(0, 0x10000000, &at) && at == 0x10000010, "place: the car's own +10");
+  Check(rl::PlaceAddress(0xFFFFFFC4, 0x10000000, &at) && at == 0xFFFFFFF4, "place: floats may end at the top");
+  Check(!rl::PlaceAddress(0xFFFFFFC5, 0x10000000, &at), "place: one byte past the top rejected");
+  Check(!rl::PlaceAddress(0xFFFFFFF0, 0x10000000, &at), "place: a matrix at the top rejected");
+}
+
 }  // namespace
 
 int main() {
@@ -308,6 +325,7 @@ int main() {
   KeyChecks();
   ListChecks();
   CountChecks();
+  TrainChecks();
   if (failures) std::printf("%d failed\n", failures);
   return failures ? 1 : 0;
 }

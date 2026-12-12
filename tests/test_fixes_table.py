@@ -65,6 +65,19 @@ class TableTests(unittest.TestCase):
     def test_choices_no_launcher_shows_are_left_out(self):
         self.assertFalse(any('Motion blur' in l for l in self.lines if l.startswith('| ')))
 
+    def test_fusionfix_filter_applies_to_extras_too(self):
+        fixes = [
+            fixes_table.Fix("FF_FAKE", "Fake shader thing", True, True, False),
+            fixes_table.Fix("FF_DATA", "FusionFix data", True, True, False),
+            fixes_table.Fix("FF_FAKE2", "Thing needs FusionFix shaders", True, True, False),
+            fixes_table.Fix("EP1", "An extra", True, True, False),
+        ]
+        text = "\n".join(fixes_table.table(fixes, []))
+        self.assertNotIn("Fake shader thing", text)
+        self.assertNotIn("needs FusionFix shaders", text)
+        self.assertIn("FusionFix data", text)  # FF_DATA is listed even as an extra
+        self.assertIn("An extra", text)
+
     def test_count_includes_the_extras(self):
         self.assertTrue(self.lines[0].startswith('5 switches'), self.lines[0])
 

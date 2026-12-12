@@ -89,7 +89,8 @@ def table(fixes, choices):
     shown = lambda e: e in ('FF_DATA', 'FF_BUNDLE') or not e.startswith('FF_')
     rows = {f.env: f'| {f.title} | {"on" if f.on else "off"} |' for f in fixes
             if not f.extra and not f.hidden and shown(f.env) and 'needs FusionFix shaders' not in f.title}
-    extras = [f'| {f.title} | {"on" if f.on else "off"} |' for f in fixes if f.extra and not f.hidden]
+    extras = [f'| {f.title} | {"on" if f.on else "off"} |' for f in fixes
+              if f.extra and not f.hidden and shown(f.env) and 'needs FusionFix shaders' not in f.title]
 
     def group(title, note, present):
         lines = [f'#### {title}', '']

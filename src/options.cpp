@@ -231,7 +231,7 @@ bool HasSave() {
       std::error_code sec;
       if (!f->is_regular_file(sec)) continue;
       const std::uintmax_t size = f->file_size(sec);
-      if (!sec && first_menu::IsSave(f->path().filename().string(), size)) return true;
+      if (!sec && save_paths::IsSave(f->path().filename().string(), size)) return true;
     }
   }
   return false;

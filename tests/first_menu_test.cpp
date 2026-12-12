@@ -56,28 +56,6 @@ void TestAfterThePick() {
   EXPECT(State(true, true, true, false) == kMenu);
 }
 
-void TestSaveNames() {
-  using first_menu::IsSaveName;
-  EXPECT(IsSaveName("SGTA400"));
-  EXPECT(IsSaveName("SGTA412"));
-  EXPECT(IsSaveName("sgta405"));
-  EXPECT(!IsSaveName("SGTA4"));
-  EXPECT(!IsSaveName("SGTA4001"));
-  EXPECT(!IsSaveName("SGTA40a"));
-  EXPECT(!IsSaveName("SGTA411.json"));
-  EXPECT(!IsSaveName("ControlMap.dat"));
-  EXPECT(!IsSaveName("SGTA300"));
-}
-
-// An empty file with a save's name (a copy cut short) is no save.
-void TestSaveFiles() {
-  using first_menu::IsSave;
-  EXPECT(IsSave("SGTA400", 1977934));
-  EXPECT(IsSave("SGTA401", 1));
-  EXPECT(!IsSave("SGTA400", 0));
-  EXPECT(!IsSave("ControlMap.dat", 756));
-}
-
 // The game a start takes. With the episodes off: IV, whatever the command
 // line says; its own -episode 0 is the game's own.
 void TestStartEpisodesOff() {
@@ -150,8 +128,6 @@ int main() {
   TestContinueWithoutEpisodes();
   TestContinueWithTheChooser();
   TestAfterThePick();
-  TestSaveNames();
-  TestSaveFiles();
   TestStartEpisodesOff();
   TestStartEpisodesOn();
   TestSaveTimes();

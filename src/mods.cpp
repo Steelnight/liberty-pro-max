@@ -12,7 +12,6 @@
 // it off; GTAIV_MODS_LOG=1 logs one line per file served this way.
 
 #include <dirent.h>
-#include <sys/stat.h>
 
 #include <algorithm>
 #include <cctype>
@@ -23,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "dir_scan.h"
 #include "option.h"
 #include "runtime/platform.h"
 #include "runtime/runtime.h"
@@ -58,26 +58,28 @@ std::string DataRoot() {
   return "/tmp/gtaiv";
 }
 
-// The files below `dir` (rel: its path in the mod, guest: the mod's folder).
-void Scan(const std::string& dir, const std::string& rel, const std::string& guest) {
-  DIR* d = opendir(dir.c_str());
-  if (!d) return;
-  struct stat st;
-  while (dirent* e = readdir(d)) {
-    if (e->d_name[0] == '.') continue;
-    const std::string path = dir + "/" + e->d_name;
-    const std::string r = rel.empty() ? std::string(e->d_name) : rel + "/" + e->d_name;
-    if (stat(path.c_str(), &st) != 0) continue;
-    if (S_ISDIR(st.st_mode)) {
-      Scan(path, r, guest);
-    } else if (S_ISREG(st.st_mode)) {
-      std::string in_mod = r;
-      if (Lower(r).rfind("update/", 0) == 0) in_mod.erase(0, 7);
-      const std::string key = recomp::gen::UpdateFolderAddModFile(in_mod, guest + r);
-      if (!key.empty()) g_files[key] = guest + r;
+// The files below `dir` (guest: the mod's folder). dir_scan::Walk does not
+// follow directory symlinks, so a cyclic link in a mod cannot loop the
+// startup scan; files below one are not indexed (and the skip is logged).
+void Scan(const std::string& dir, const std::string& guest) {
+  dir_scan::Walk(dir, [&](const std::filesystem::path& path) {
+    const std::string r = path.lexically_relative(dir).generic_string();
+    if (r.empty()) return;
+    for (size_t at = 0;;) {  // a hidden file or folder, at any level
+      if (r[at] == '.') return;
+      const size_t slash = r.find('/', at);
+      if (slash == std::string::npos) break;
+      at = slash + 1;
     }
-  }
-  closedir(d);
+    std::string in_mod = r;
+    if (Lower(r).rfind("update/", 0) == 0) in_mod.erase(0, 7);
+    const std::string key = recomp::gen::UpdateFolderAddModFile(in_mod, guest + r);
+    if (!key.empty()) g_files[key] = guest + r;
+  },
+                 [&](const std::filesystem::path& path) {
+                   std::fprintf(stderr, "mods: %s is a folder link, its files are not loaded\n",
+                                path.generic_string().c_str());
+                 });
 }
 
 }  // namespace
@@ -98,7 +100,7 @@ void GtaivModsInit() {
   }
   std::sort(mods.begin(), mods.end());
   for (const std::string& m : mods) {
-    Scan(root + "/" + m, "", "C:/mods/" + m + "/");
+    Scan(root + "/" + m, "C:/mods/" + m + "/");
     recomp::gen::UpdateFolderEndMod();
   }
   if (!g_files.empty())

@@ -1,0 +1,36 @@
+name: tests
+
+on: [push, pull_request]
+
+jobs:
+  tests:
+    runs-on: macos-15  # macos-14 images are retired
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: brew install ninja cmake pkgconf python llvm@23 sdl3 ffmpeg glslang spirv-cross
+      - name: x86recomp vendor tree (pinned in X86RECOMP; see docs/building.md)
+        run: |
+          git clone --branch liberty https://github.com/Awis13/x86recomp vendor/x86recomp
+          git -C vendor/x86recomp checkout "$(cut -d' ' -f2 X86RECOMP)"
+      # Tests only: the gtaiv game target needs the player's own GTAIV.exe,
+      # which CI must not have. LTO off: it only speeds the lifted code.
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGTAIV_TESTS=ON \
+            -DRECOMP_LTO=OFF \
+            -DRECOMP_LLVM_ROOT="$(brew --prefix llvm@23)" \
+            -DRECOMP_LLVM_DEMANGLE="$(brew --prefix llvm@23)/lib/libLLVMDemangle.a"
+      - name: Build everything but the game binary (tests + vendor tests)
+        run: |
+          targets=$(ninja -C build -t targets all | awk -F: '/_EXECUTABLE_LINKER/ {print $1}' | grep -vx gtaiv | sort -u)
+          echo "targets: $targets"
+          cmake --build build --target $targets -j "$(sysctl -n hw.ncpu)"
+      # The nine *_game tests report Skipped here (no game files in CI);
+      # locally, GTAIV_GAME_DIR="$GTAIV_GAME_DIR" ctest runs them for real.
+      # (The M1 runners also skip the M3+ ray-tracing GPU halves.)
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure

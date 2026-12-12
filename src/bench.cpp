@@ -152,8 +152,10 @@ void f_008A1860(Ctx& c) {
       c.esp = base;
       const uint32_t player =
           Native(c, base, CONVERT_INT_TO_PLAYERINDEX, {Native(c, base, GET_PLAYER_ID, {})});
+      Wr32(base + kOut, 0);  // a failed lookup leaves the slot 0, never a stale pointer
       Native(c, base, GET_PLAYER_CHAR, {player, base + kOut});
-      in_vehicle = (Native(c, base, IS_CHAR_IN_ANY_CAR, {Rd32(base + kOut)}) & 0xFF) != 0;
+      const uint32_t ped = Rd32(base + kOut);
+      in_vehicle = ped != 0 && (Native(c, base, IS_CHAR_IN_ANY_CAR, {ped}) & 0xFF) != 0;
       menu = (Native(c, base, IS_PAUSE_MENU_ACTIVE, {}) & 0xFF) != 0;
     }
     c.eax = eax;
@@ -183,9 +185,12 @@ void f_008A1860(Ctx& c) {
     c.esp = base;
     const uint32_t player =
         Native(c, base, CONVERT_INT_TO_PLAYERINDEX, {Native(c, base, GET_PLAYER_ID, {})});
+    Wr32(base + kOut, 0);  // a failed lookup leaves the slot 0, never a stale pointer
     Native(c, base, GET_PLAYER_CHAR, {player, base + kOut});
     const uint32_t ped = Rd32(base + kOut);
-    if (PlayLog() && (!bench || PlayLogDue())) {
+    if (bench && !ped && !placed && frames % 240 == 0)
+      WarnF("gtaiv: bench: no player ped (a native lookup is failing?), scene not placed\n");
+    if (ped && PlayLog() && (!bench || PlayLogDue())) {
       Native(c, base, GET_CHAR_COORDINATES, {ped, base + kOut, base + kOut + 4, base + kOut + 8});
       Native(c, base, GET_CHAR_HEADING, {ped, base + kOut + 12});
       const bool car = (Native(c, base, IS_CHAR_IN_ANY_CAR, {ped}) & 0xFF) != 0;
@@ -198,7 +203,7 @@ void f_008A1860(Ctx& c) {
             car ? "in a car" : "on foot", hour, minute, Rd32(base + kOut));
     }
     if (!bench) {
-    } else if (!s.log && !placed) {
+    } else if (ped && !s.log && !placed) {
       placed = true;
       if (s.hour >= 0) Native(c, base, FORCE_TIME_OF_DAY, {uint32_t(s.hour), 0});
       if (s.weather >= 0) Native(c, base, FORCE_WEATHER_NOW, {uint32_t(s.weather)});
@@ -208,7 +213,7 @@ void f_008A1860(Ctx& c) {
       Native(c, base, SET_CAM_BEHIND_PED, {ped});
       WarnF("gtaiv: bench: player placed at %.2f,%.2f,%.2f heading %.1f\n", s.x, s.y, s.z,
             s.heading);
-    } else if (frames % 240 == 0) {
+    } else if (ped && frames % 240 == 0) {
       Native(c, base, GET_CHAR_COORDINATES, {ped, base + kOut, base + kOut + 4, base + kOut + 8});
       Native(c, base, GET_CHAR_HEADING, {ped, base + kOut + 12});
       WarnF("gtaiv: bench: player at %.2f,%.2f,%.2f heading %.1f\n", Float(Rd32(base + kOut)),

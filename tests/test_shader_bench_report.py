@@ -176,6 +176,17 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(s["all"]["archive"]["reports"], 0)
         self.assertIsNone(report._archive(s, "found"))
 
+    def test_table_tolerates_older_summaries(self):
+        old = report.summarize(LOG, "old")
+        del old["all"]["perf"]["built_ahead_used"]  # predates the field
+        del old["all"]["archive"]
+        del old["scene_marker"]
+        del old["farm_interrupted"]
+        rows = report.table([old]).splitlines()
+        built = next(r for r in rows if r.startswith("PERF built ahead"))
+        self.assertTrue(built.rstrip().endswith("-"))
+        self.assertIn("(older summary)", "\n".join(rows))
+
     def test_table_rows(self):
         with_archive = report.summarize(self.LOG, "oscold")
         old = report.summarize(LOG, "cold")

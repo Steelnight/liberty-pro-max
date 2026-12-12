@@ -62,6 +62,7 @@
 #include <string_view>
 #include <unordered_map>
 
+#include "ff_constant_batch.h"
 #include "hook_util.h"
 #include "option.h"
 #include "runtime/lifted.h"
@@ -83,6 +84,8 @@ void FfTimecycExtNow(FfTimecycExt& out);
 bool FfVolumetricFog();
 
 namespace {
+
+using ConstantBatch = gtaiv_ff_constants::ConstantBatch;
 
 constexpr uint32_t kDevice = 0x01745630;     // rage::grcDevice: the IDirect3DDevice9
 constexpr uint32_t kViewport = 0x018CADA4;   // rage: the current grcViewport
@@ -159,30 +162,48 @@ float F32(uint32_t va) {
 }
 
 // IDirect3DDevice9::SetVertexShaderConstantF (94) / SetPixelShaderConstantF
-// (109) for one register, the values put below the stack.
-void SetConstant(Ctx& c, bool pixel, uint32_t reg, const float (&v)[4]) {
+// (109), the batch's runs (ff_constant_batch.h): one guest call per run of
+// consecutive registers, the values put below the stack. The frame's 23
+// writes were 23 calls; they group into 5, each register getting the same
+// value the per-register calls gave it.
+void FlushConstants(Ctx& c, ConstantBatch& batch) {
   const uint32_t dev = Rd32(kDevice);
   if (!dev) return;
-  const uint32_t fn = Rd32(Rd32(dev) + 4 * (pixel ? 109 : 94));
-  c.esp -= 16;
-  std::memcpy(GPtr(c.esp), v, 16);
-  CallGuest(c, fn, {dev, reg, c.esp, 1});
-  c.esp += 16;
+  ConstantBatch::Run runs[32];
+  const int nruns = batch.Runs(runs, 32);
+  float buf[32][4];
+  int at = 0;
+  bool have_fn = false, pixel = false;
+  uint32_t fn = 0;
+  for (int r = 0; r < nruns; r++) {
+    const ConstantBatch::Run& run = runs[r];
+    for (int k = 0; k < run.count; k++) std::memcpy(buf[k], batch.writes[at++].v, 16);
+    if (!have_fn || run.pixel != pixel) {
+      fn = Rd32(Rd32(dev) + 4 * (run.pixel ? 109 : 94));
+      pixel = run.pixel;
+      have_fn = true;
+    }
+    c.esp -= 16 * uint32_t(run.count);
+    std::memcpy(GPtr(c.esp), buf, 16 * size_t(run.count));
+    CallGuest(c, fn, {dev, run.reg, c.esp, uint32_t(run.count)});
+    c.esp += 16 * uint32_t(run.count);
+  }
 }
 
 // The calls run in the middle of the game's code: all its registers
 // (hook::KeepRegs) are given back after them.
 using Saved = hook::KeepRegs;
 
-void SkyConstants(Ctx& c);
+void SkyConstants(Ctx& c, ConstantBatch& batch);
 
 void FrameConstants(Ctx& c) {
   if (!Rd32(kWorld) || Rd8(kLoading)) return;
   Saved keep(c);
+  ConstantBatch batch;
   // No sway indoors: an interior's plants have no wind.
   const float wind[4] = {Rd8(kInterior) ? 0.0f : F32(kWindAngle),
                          std::clamp(F32(kTimeScale) * 0.015f, 0.0015f, 0.015f), 0, 0};
-  SetConstant(c, false, 233, wind);
+  batch.Add(false, 233, wind);
   const Settings& s = Prefs();
   FfTimecycExt ext;
   FfTimecycExtNow(ext);
@@ -191,7 +212,7 @@ void FrameConstants(Ctx& c) {
   static constexpr float kSoftness[3] = {1.5f, 3.0f, 1.5f}, kBias[3] = {5.0f, 8.0f, 5.0f};
   const bool chss = s.shadow_filter == 2 && int32_t(Rd32(kShadowQuality)) >= 4;
   const float shadows[4] = {kSoftness[s.shadow_filter], kBias[s.shadow_filter], chss ? 1.0f : 0.0f, 0.1f};
-  SetConstant(c, true, 218, shadows);
+  batch.Add(true, 218, shadows);
   // CHSS's largest softness and light size (in the atlas's texels: twice
   // with the high resolution atlas); tone mapping, and bloom without its
   // colour shift (with tone mapping only).
@@ -199,7 +220,7 @@ void FrameConstants(Ctx& c) {
   const float texels = HighResShadows() ? 2.0f : 1.0f;
   const float chss_tone[4] = {20.0f * texels, ext.chss_light_size * texels, tone,
                               s.tone_mapping && s.no_bloom_shift ? 1.0f : 0.0f};
-  SetConstant(c, true, 217, chss_tone);
+  batch.Add(true, 217, chss_tone);
   // The water reflection's half-pixel by the water quality setting (its
   // 160x64 base doubling per step); light clamped to 4/3 x - 1/3 unless
   // unclamped.
@@ -207,14 +228,14 @@ void FrameConstants(Ctx& c) {
   const int q = wq >= 0 && wq < 3 ? wq : 3;
   const float water[4] = {0.5f / float(160 << q), 0.5f / float(64 << q), s.unclamp ? 1.0f : 4.0f / 3.0f,
                           s.unclamp ? 0.0f : -1.0f / 3.0f};
-  SetConstant(c, true, 220, water);
+  batch.Add(true, 220, water);
   // Definition, snow, menu blur, the trees' alpha scale (PC, PC+, console).
   static constexpr float kTreeAlpha[3] = {0.625f, 1.0f, 4.0f};
   const float definition = s.definition ? 1.0f : 0.0f;
   // The menu's background is blurred behind the map tab.
   const float menu_blur = Rd8(kMenuActive) && Rd32(kMenuTab) == 3 ? 1.0f : 0.0f;
   const float settings[4] = {definition, 0.0f, menu_blur, kTreeAlpha[s.tree_alpha]};
-  SetConstant(c, true, 221, settings);
+  batch.Add(true, 221, settings);
   const float step = std::max(F32(kTimeStep), 1e-4f);
   // GTAIV_MOTION_BLUR=0-4: off, 1/8, 1/4 (the default), 1/2, full.
   static const float blur = [] {
@@ -226,7 +247,7 @@ void FrameConstants(Ctx& c) {
   // motion blur per frame time.
   const float post[4] = {s.auto_exposure ? 1.0f / 9.0f : 1.0f / 16.0f, s.shorelines ? 1.0f : 0.0f, 0.0f,
                          blur / (30.0f * step)};
-  SetConstant(c, true, 222, post);
+  batch.Add(true, 222, post);
   // The game camera's field of view: the root camera's (the viewport current
   // here may be a 2D or shadow one left from the frame before).
   const float fov = F32(Rd32(kWorld) + kCamFov);
@@ -235,20 +256,21 @@ void FrameConstants(Ctx& c) {
   // Tree lighting (PC 0, PC+ 1, console 2), field of view, definition, night.
   const float view[4] = {float(s.tree_lighting), fov > 45.0f ? std::pow(fov / 45.0f, 1.25f) : 1.0f, definition,
                          day ? 0.0f : 1.0f};
-  SetConstant(c, true, 223, view);
+  batch.Add(true, 223, view);
   // The fog's density, height falloff, power, altitude tweak.
-  SetConstant(c, true, 211, ext.fog);
-  SetConstant(c, false, 235, ext.fog);
+  batch.Add(true, 211, ext.fog);
+  batch.Add(false, 235, ext.fog);
   // PQ peak, volumetric fog, smooth light volumes.
   const float fog2[4] = {1.0f / 100.0f, FfVolumetricFog() ? 1.0f : 0.0f, s.light_volumes ? 1.0f : 0.0f, 0.0f};
-  SetConstant(c, true, 210, fog2);
-  SetConstant(c, false, 236, fog2);
+  batch.Add(true, 210, fog2);
+  batch.Add(false, 236, fog2);
   // The sun's light colour and multiplier (the rain particles').
-  SetConstant(c, false, 237, ext.dir_light);
+  batch.Add(false, 237, ext.dir_light);
   // Sun shafts: intensity, density, decay.
   const float shafts[4] = {ext.sun_shafts, 0.9f, 0.95f, 0.0f};
-  SetConstant(c, true, 208, shafts);
-  SkyConstants(c);
+  batch.Add(true, 208, shafts);
+  SkyConstants(c, batch);
+  FlushConstants(c, batch);
 }
 
 // The sky shader's parameters, as the game sets them (grmShaderInfo::
@@ -263,7 +285,7 @@ std::mutex g_sky_mu;
 float g_sky[kSkyCount][4];
 std::unordered_map<uint32_t, std::array<int32_t, kSkyCount>> g_sky_index;  // by grmShaderInfo
 
-void SkyConstants(Ctx& c) {
+void SkyConstants(Ctx& c, ConstantBatch& batch) {
   float v[kSkyCount][4];
   {
     std::lock_guard<std::mutex> l(g_sky_mu);
@@ -274,16 +296,16 @@ void SkyConstants(Ctx& c) {
   const float sky[4] = {v[4][0], v[4][1], v[4][2], v[5][0]};
   const float sun[4] = {v[6][0], v[6][1], v[6][2], v[7][0]};
   const float dir[4] = {v[8][0], -v[8][2], v[8][1], 0.0f};
-  SetConstant(c, true, 212, azimuth);
-  SetConstant(c, false, 228, azimuth);
-  SetConstant(c, true, 213, east);
-  SetConstant(c, false, 229, east);
-  SetConstant(c, true, 214, sky);
-  SetConstant(c, false, 234, sky);
-  SetConstant(c, true, 215, sun);
-  SetConstant(c, false, 231, sun);
-  SetConstant(c, true, 216, dir);
-  SetConstant(c, false, 232, dir);
+  batch.Add(true, 212, azimuth);
+  batch.Add(false, 228, azimuth);
+  batch.Add(true, 213, east);
+  batch.Add(false, 229, east);
+  batch.Add(true, 214, sky);
+  batch.Add(false, 234, sky);
+  batch.Add(true, 215, sun);
+  batch.Add(false, 231, sun);
+  batch.Add(true, 216, dir);
+  batch.Add(false, 232, dir);
 }
 
 // The cascades' tables that 008C80B0 blends between each frame (by the
@@ -364,13 +386,15 @@ void hook_005B62A8(Ctx& c) {
 void hook_004142BE(Ctx& c) {
   if (FfShadersOn()) {
     Saved keep(c);
+    ConstantBatch batch;
     const uint32_t vp = Rd32(kViewport);
     if (vp) {
       const float n = F32(vp + 0x2C0), f = F32(vp + 0x2C4);
       if (n > 0 && f > n) {
         const float depth[4] = {1.0f / n, 1.0f / std::log2(f / n), f / n, n};
-        SetConstant(c, false, 227, depth);
-        SetConstant(c, true, 209, depth);
+        batch.Add(false, 227, depth);
+        batch.Add(true, 209, depth);
+        FlushConstants(c, batch);
       }
     }
   }

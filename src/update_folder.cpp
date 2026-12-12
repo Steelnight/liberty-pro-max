@@ -32,6 +32,7 @@
 #include <utility>
 #include <vector>
 
+#include "dir_scan.h"
 #include "hook_util.h"
 #include "option.h"
 #include "runtime/hle/kernel32_state.h"
@@ -258,10 +259,10 @@ void ScanFolder(UpdateFolder& f, const std::filesystem::path& root, const std::s
   if (!fs::is_directory(root, ec)) return;
   std::vector<std::string> archives;
   std::vector<std::pair<std::string, std::string>> loose;  // lower case, as on disk
-  for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::follow_directory_symlink, ec);
-       !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-    if (!it->is_regular_file(ec)) continue;
-    std::string rel = it->path().lexically_relative(root).string();
+  // dir_scan::Walk: no directory symlinks (a cyclic one cannot loop the
+  // scan), and one unreadable folder does not end it.
+  dir_scan::Walk(root, [&](const fs::path& path) {
+    std::string rel = path.lexically_relative(root).string();
     std::replace(rel.begin(), rel.end(), '/', '\\');
     const std::string lower = Lower(rel);
     // An archive is added to the game's, except one at the path of an
@@ -269,11 +270,15 @@ void ScanFolder(UpdateFolder& f, const std::filesystem::path& root, const std::s
     if (lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".img") == 0 &&
         (EpisodePath(lower) || !GameHasFile(lower))) {
       if (lower != "update.img") archives.push_back(rel);
-      continue;
+      return;
     }
-    if (EpisodePath(lower)) continue;
+    if (EpisodePath(lower)) return;
     loose.emplace_back(lower, rel);
-  }
+  },
+                 [&](const fs::path& path) {
+                   WarnF("gtaiv: update folder: %s is a folder link, its files are not loaded\n",
+                         path.generic_string().c_str());
+                 });
   // The same file in more than one place: the one at its own path below
   // the folder first, then the mod's folder that loads last.
   std::sort(loose.begin(), loose.end(), [](const auto& a, const auto& b) {
@@ -484,6 +489,14 @@ std::string g_text_files;                        // the GXTs they came from
 // A GXT of one table (version 4, 16-bit characters): TKEY (string offset,
 // key hash) pairs, then TDAT, the strings. Its texts over those read before.
 void LoadTexts(const std::string& host) {
+  // A crafted huge GXT is refused before it is read whole or its text
+  // length can truncate the guest block size below (MODS-05); no real
+  // table of this game approaches either bound.
+  std::error_code fec;
+  if (const auto size = std::filesystem::file_size(host, fec); !fec && size > (size_t{64} << 20)) {
+    WarnF("gtaiv: update folder: %s is %zu bytes, too large for a text table\n", host.c_str(), size);
+    return;
+  }
   std::ifstream in(host, std::ios::binary);
   std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   auto u32 = [&](size_t at) {
@@ -498,7 +511,7 @@ void LoadTexts(const std::string& host) {
   const size_t text = dat + 8, text_end = std::min(d.size(), text + u32(dat + 4));
   // One guest block for all of them (they live as long as the game), with
   // zeros after them: a string a broken file does not end still ends there.
-  const size_t n = text_end - text;
+  const size_t n = text_end - text;  // bounded by the file-size refusal above
   const uint32_t size = uint32_t((n + 4 + 0xFFFF) & ~size_t(0xFFFF));
   const uint64_t block = g_proc->vm.Reserve(0, size);
   if (!block || !g_proc->vm.Commit(block, size, Prot::RW)) return;

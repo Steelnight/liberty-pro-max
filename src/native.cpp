@@ -534,6 +534,29 @@ bool AnticullOn() {
   }();
   return on && recomp::gfx::RayTracedShadows();
 }
+// The sun's direction toward the light (gfx::RtSunToward, under a mutex
+// there), fetched once per frame per thread: the anticull test asks it
+// per sphere that the near and static rules did not keep, and the
+// direction is noted once a frame as the shadow mask is traced. The
+// frame counter at [0x010FCC30] (now_playing.cpp's) stamps the cache; a
+// fetch before the mask is traced is not cached: "unknown" retries on
+// the next ask within the same frame.
+bool SunToward(float toward[3]) {
+  thread_local uint32_t frame = 0;
+  thread_local float cached[3] = {};
+  thread_local bool known = false;
+  thread_local bool valid = false;
+  const uint32_t now = native::Rd<uint32_t>(0x010FCC30);
+  if (!valid || now != frame || !known) {
+    valid = true;
+    frame = now;
+    known = ::recomp::gfx::RtSunToward(cached);
+  }
+  toward[0] = cached[0];
+  toward[1] = cached[1];
+  toward[2] = cached[2];
+  return known;
+}
 }  // namespace
 
 // The main view's map sections marked (0095D1B0's two calls), then the
@@ -631,7 +654,7 @@ void f_004151B0(Ctx& c) {
     bool cast = false;
     if (!near && !big && shadows && (t_entity_verdict || all) && perspective) {
       float toward[3];
-      if (::recomp::gfx::RtSunToward(toward)) {
+      if (SunToward(toward)) {
         float planes[24];
         for (int k = 0; k < 24; k++) planes[k] = F(Rd<uint32_t>(vp + ac::kPlanes + 4 * uint32_t(k)));
         const float down[3] = {-toward[0], -toward[1], -toward[2]};

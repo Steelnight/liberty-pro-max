@@ -157,6 +157,10 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_save_paths_test tests/save_paths_test.cpp)
   target_include_directories(gtaiv_save_paths_test PRIVATE src)
   add_test(NAME save_paths COMMAND gtaiv_save_paths_test)
+  add_executable(gtaiv_dir_scan_test tests/dir_scan_test.cpp)
+  target_include_directories(gtaiv_dir_scan_test PRIVATE src)
+  target_compile_features(gtaiv_dir_scan_test PRIVATE cxx_std_20)
+  add_test(NAME dir_scan COMMAND gtaiv_dir_scan_test)
   add_executable(gtaiv_save_file_test tests/save_file_test.cpp)
   target_include_directories(gtaiv_save_file_test PRIVATE src)
   # Reads past a buffer's end fail the test (not with MSVC).
@@ -251,6 +255,13 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   target_include_directories(gtaiv_vehglass_test PRIVATE src "${X86RECOMP_DIR}/src")
   target_link_libraries(gtaiv_vehglass_test PRIVATE recomp_hlsl)
   add_test(NAME vehglass COMMAND gtaiv_vehglass_test)
+  # The same nine binaries' real-shader halves (--game-only): with
+  # GTAIV_GAME_DIR set they run against the game's own shaders, without
+  # it they exit 77 and ctest reports them Skipped, not passed.
+  foreach(shader_test sun_shadow forward_shadow forward_light light_shadow reflection occlusion denoise vehglass light_volume)
+    add_test(NAME ${shader_test}_game COMMAND gtaiv_${shader_test}_test --game-only)
+    set_tests_properties(${shader_test}_game PROPERTIES SKIP_RETURN_CODE 77)
+  endforeach()
   # Which shadow cascades are drawn with ray-traced sun shadows
   # (src/rt_cascades.h): the mode, the decision, the far cascade's turns, the
   # entity lists left out, GTAIV_RT_GAME_SHADOWS's default.
@@ -263,6 +274,16 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
   add_executable(gtaiv_rt_lights_test tests/rt_lights_test.cpp)
   target_include_directories(gtaiv_rt_lights_test PRIVATE src "${X86RECOMP_DIR}/src")
   add_test(NAME rt_lights COMMAND gtaiv_rt_lights_test)
+  # The frame constants' register runs (src/ff_constant_batch.h).
+  add_executable(gtaiv_ff_constant_batch_test tests/ff_constant_batch_test.cpp)
+  target_include_directories(gtaiv_ff_constant_batch_test PRIVATE src)
+  # The capacity pin writes past 32 on purpose: a dropped guard aborts
+  # here instead of corrupting silently (mirrors the save-file test).
+  if(NOT MSVC)
+    target_compile_options(gtaiv_ff_constant_batch_test PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+    target_link_options(gtaiv_ff_constant_batch_test PRIVATE -fsanitize=address,undefined)
+  endif()
+  add_test(NAME ff_constant_batch COMMAND gtaiv_ff_constant_batch_test)
   # What the game culls while shadows are ray traced (src/rt_anticull.h): the
   # near rule of the sphere test.
   add_executable(gtaiv_rt_anticull_test tests/rt_anticull_test.cpp)
@@ -304,6 +325,11 @@ if(GTAIV_TESTS AND NOT RECOMP_IOS)
     target_compile_options(gtaiv_save_cloud_test PRIVATE -fobjc-arc)
     target_link_libraries(gtaiv_save_cloud_test PRIVATE "-framework Foundation")
     add_test(NAME save_cloud COMMAND gtaiv_save_cloud_test)
+    add_executable(gtaiv_save_sync_mac_test tests/save_sync_mac_test.mm)
+    target_include_directories(gtaiv_save_sync_mac_test PRIVATE src)
+    target_compile_options(gtaiv_save_sync_mac_test PRIVATE -fobjc-arc)
+    target_link_libraries(gtaiv_save_sync_mac_test PRIVATE "-framework Foundation")
+    add_test(NAME save_sync_mac COMMAND gtaiv_save_sync_mac_test)
   endif()
 endif()
 
