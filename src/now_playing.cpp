@@ -179,14 +179,11 @@ void Draw(Ctx& c, uint32_t base, const std::string& text, uint8_t alpha) {
   Native(c, base, SET_TEXT_EDGE, {1, 0, 0, 0, alpha});
   Native(c, base, SET_TEXT_CENTRE, {1});
   Native(c, base, DISPLAY_TEXT_WITH_LITERAL_STRING, {Float(kX), Float(kY), base + kLabel, base + kText});
-  // Left as a script expects it: not centred, no shadow or edge, the
-  // default scale and colour (scripts set their own before each text;
-  // ours must not leak into one that relies on the defaults).
-  Native(c, base, SET_TEXT_CENTRE, {0});
-  Native(c, base, SET_TEXT_DROPSHADOW, {0, 0, 0, 0, 0});
-  Native(c, base, SET_TEXT_EDGE, {0, 0, 0, 0, 0});
-  Native(c, base, SET_TEXT_SCALE, {Float(1.0f), Float(1.0f)});
-  Native(c, base, SET_TEXT_COLOUR, {255, 255, 255, 255});
+  // Nothing is put back after displaying: DISPLAY_TEXT_WITH_LITERAL_STRING
+  // advances the text slot, so a SET_TEXT_* here would write the next
+  // slot - the first script text of the frame, whose defaults the lifted
+  // 008B07C0 above has just restored this frame. The sets above named our
+  // slot only.
 }
 
 }  // namespace
@@ -228,6 +225,9 @@ void GtaivNowPlayingFrame(Ctx& c) {
         const std::string title = Title(zit);
         if (LogOn()) WarnF("gtaiv: now playing: track %08X \"%s\"\n", r.track, zit.c_str());
         if (!title.empty()) shown = {title, now};
+        else shown.text.clear();  // a track with no ZiT text: show nothing
+      } else {
+        shown.text.clear();  // no track (a DJ segment): stop showing the last song
       }
     }
   }

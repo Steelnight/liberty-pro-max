@@ -31,7 +31,9 @@ inline uint32_t LabelKey(const std::string& label) {
 // modded text need not keep it so, and the artist's name may itself be
 // several words. So: drop the verb only when what follows still has the
 // "<artist>: <song>" shape; otherwise keep it rather than guess where it
-// ends. The worst case is a verb word left showing, never a cut artist.
+// ends. When a verb word is present the worst case is it left showing,
+// never a cut artist; a text with no verb at all is indistinguishable
+// from that shape and loses its first word instead.
 inline std::string Title(const std::string& zit) {
   if (zit.rfind("ZiT! ", 0) != 0) return {};
   const std::string rest = zit.substr(5);
