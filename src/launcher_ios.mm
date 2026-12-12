@@ -647,8 +647,8 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     setenv("GTAIV_VSYNC", "1", 1);
     *launcher_args = {"-width", "1920", "-height", "1080"};
 #else
-    // The defaults here: the second resolution (the iPad's 1792x1344, two
-    // thirds of an iPhone's screen) at 60, SMAA (TAA costs the GPU
+    // The defaults here: the second resolution (two thirds of the
+    // device's screen, at its native aspect) at 60, SMAA (TAA costs the GPU
     // time a 60 fps frame lacks here), the rest as on the Mac.
     [d registerDefaults:@{kIosResolutionKey : @1, kIosFrameLimitKey : @0}];
     if (![d objectForKey:@"IosDefaultsV1"]) {

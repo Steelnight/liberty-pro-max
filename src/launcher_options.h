@@ -71,10 +71,9 @@ inline const char* RenderScaleFor(NSInteger code) {
 // The player's own resolution (percent, clamped to kMetalFXCustomPercent)
 // as RECOMP_RENDER_SCALE.
 inline std::string CustomRenderScale(NSInteger percent) {
+  // From integers: "%.2f" would follow the locale's decimal separator.
   const NSInteger p = std::clamp(percent, kMetalFXCustomPercent[0], kMetalFXCustomPercent[1]);
-  char s[8];
-  std::snprintf(s, sizeof s, "%.2f", double(p) / 100.0);
-  return s;
+  return p == 100 ? "1.00" : "0." + std::to_string(p);
 }
 // The sharpening after TAA and MetalFX: 0 off, 1 low, 2 medium, 3 high.
 // (The key keeps its name from when it was TAA's only.)

@@ -575,7 +575,9 @@ constexpr CGFloat kWindowWidth = 760, kNoteWidth = 520;
     self.metalfxScale = [self popup:titles selected:0];
     for (NSUInteger i = 0; i < std::size(kMetalFXScales); i++)
       [self.metalfxScale itemAtIndex:NSInteger(i)].tag = kMetalFXScales[i].code;
-    [self.metalfxScale.menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem* separator = NSMenuItem.separatorItem;
+    separator.tag = -1;  // not Native's 0: stored codes must not depend on item order
+    [self.metalfxScale.menu addItem:separator];
     [self.metalfxScale addItemWithTitle:@"Custom…"];
     self.metalfxScale.lastItem.tag = kMetalFXCustomScale;
     if (![self.metalfxScale selectItemWithTag:[d integerForKey:kMetalFXScaleKey]]) [self.metalfxScale selectItemAtIndex:0];
@@ -992,7 +994,7 @@ static NSString* DefaultPlayerName() {
 - (void)rayTracingChanged:(id)sender {
   const BOOL replaced = self.denoiser && self.rayTracing.indexOfSelectedItem > 0;
   for (NSPopUpButton* p in @[ self.antialiasing, self.metalfxScale, self.sharpening ]) p.enabled = !replaced;
-  self.metalfxCustom.enabled = self.metalfxCustomField.enabled = !replaced;
+  self.metalfxCustom.enabled = self.metalfxCustomField.enabled = self.metalfxCustomUnit.enabled = !replaced;
   [self.generalGrid cellForView:self.denoiseNote].row.hidden = !replaced;
 }
 // The line under the buttons: `text`, or none (nil). The window grows or
