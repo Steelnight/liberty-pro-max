@@ -263,10 +263,10 @@ inline void ParseIni(State& st, const std::string& host_path) {
           unsigned long gid = std::strtoul(p, &next, 16);
           if (next == p) break;
           if (gid < static_cast<unsigned long>(kGlyphMapSize)) a.glyph_map[gid] = cell;
+          a.has_glyphs = true;  // only a glyph that actually parsed
           ++cell;
           p = next;
         }
-        a.has_glyphs = true;
       }
     }
   }
@@ -808,7 +808,8 @@ void hook_004B41EA(Ctx& c) {
   auto it = std::lower_bound(st.web_entries.begin(), st.web_entries.end(), h,
                              [](const korean_patch::WebEntry& e, uint64_t key) { return e.hash < key; });
   if (it != st.web_entries.end() && it->hash == h &&
-      gtaiv_korean_patch::WebEntryInPool(it->offset, it->len, st.web_pool_size)) {
+      gtaiv_korean_patch::WebEntryInPool(it->offset, it->len, st.web_pool_size) &&
+      (it->len > 0 || Rd8(st.web_pool_guest + it->offset) == 0)) {
     c.ebp = st.web_pool_guest + it->offset;
   }
 }
