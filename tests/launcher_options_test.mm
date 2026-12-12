@@ -460,6 +460,9 @@ void TestDenoiserDefault() {
   set(2, 2, kMetalFXCustomScale, 85);
   EXPECT(applied() == "1");  // the player's own 85%
   unsetenv("GTAIV_RT_DENOISE");
+  set(2, 2, kMetalFXCustomScale, 99);
+  EXPECT(applied() == "1");  // the player's own 99%: still upscaling
+  unsetenv("GTAIV_RT_DENOISE");
   set(1, 2, 0, 85);
   EXPECT(applied() == "(unset)");  // native: no upscaling
   unsetenv("GTAIV_RT_DENOISE");
@@ -477,6 +480,9 @@ void TestDenoiserDefault() {
   setenv("GTAIV_RT_DENOISE", "1", 1);
   set(0, 3, 0, 100);
   EXPECT(applied() == "1");  // an explicit 1 wins outright
+  setenv("GTAIV_RT_DENOISE", "", 1);
+  set(1, 2, 1, 85);
+  EXPECT(applied() == "1");  // an empty shell value is unset: the default applies
   unsetenv("GTAIV_RT_DENOISE");
   [d removePersistentDomainForName:@"launcher_options_test.denoise"];
 }
