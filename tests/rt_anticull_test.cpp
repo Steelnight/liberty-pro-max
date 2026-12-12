@@ -90,17 +90,64 @@ int main() {
                               -1 / n2, 1 / n2, 0, 0,  0, 0.5f / nz, 1 / nz, 0, 0, 0.5f / nz, -1 / nz, 0};
     const float overhead[3] = {0, 20, 30}, behind[3] = {0, -50, 0};
     const float straight_down[3] = {0, 0, -1}, toward_view[3] = {0, 1, 0}, away[3] = {0, -1, 0};
-    Check(ac::KeptShadow(planes, overhead, 1.0f, straight_down),
+    Check(ac::KeptShadow(planes, overhead, 1.0f, straight_down, ac::kShadowReach),
           "shadows: a lattice above the top of the picture, its shadow falling into it, kept");
-    Check(ac::KeptShadow(planes, behind, 1.0f, toward_view),
+    Check(ac::KeptShadow(planes, behind, 1.0f, toward_view, ac::kShadowReach),
           "shadows: something 50 m behind the camera, the sun behind it, its shadow reaching forward: kept");
-    Check(!ac::KeptShadow(planes, behind, 1.0f, away),
+    Check(!ac::KeptShadow(planes, behind, 1.0f, away, ac::kShadowReach),
           "shadows: the same, the sun ahead, its shadow going backwards: not kept");
     const float far_behind[3] = {0, -200, 0};
-    Check(!ac::KeptShadow(planes, far_behind, 1.0f, toward_view),
+    Check(!ac::KeptShadow(planes, far_behind, 1.0f, toward_view, ac::kShadowReach),
           "shadows: 200 m behind, beyond the reach of a shadow: not kept");
     const float inside[3] = {0, 50, 0};
-    Check(ac::KeptShadow(planes, inside, 1.0f, away), "shadows: what is inside the view stays inside");
+    Check(ac::KeptShadow(planes, inside, 1.0f, away, ac::kShadowReach),
+          "shadows: what is inside the view stays inside");
+  }
+  {
+    // The reach follows the sun's elevation (rt_anticull.h ShadowReach):
+    // 40 m of caster over tan(elevation), clamped to [120, 400].
+    auto down_at = [](float deg, float out[3]) {
+      const float rad = deg * 3.14159265f / 180.0f;
+      out[0] = std::cos(rad), out[1] = -std::sin(rad), out[2] = 0.0f;
+    };
+    float down[3];
+    down_at(18.0f, down);
+    Check(std::fabs(ac::ShadowReach(down) - 120.0f) < 5.0f,
+          "shadow reach: a sun 18 degrees high gives about the old fixed 120 m (40 m / tan(18) ~ 123 m)");
+    down_at(10.0f, down);
+    Check(std::fabs(ac::ShadowReach(down) - 227.0f) < 5.0f,
+          "shadow reach: a sun 10 degrees high gives 227 m, off the clamp floor (40 m / tan(10) ~ 227 m; a "
+          "constant 120 m or the inverted 40 m x tan(10) would not)");
+    down_at(5.0f, down);
+    Check(ac::ShadowReach(down) == ac::kShadowReachMax,
+          "shadow reach: a sun 5 degrees high gives much more, clamped at 400 m (40 m / tan(5) ~ 457 m)");
+    down_at(60.0f, down);
+    Check(ac::ShadowReach(down) == ac::kShadowReachMin,
+          "shadow reach: a sun 60 degrees high takes the 120 m floor, not less (40 m / tan(60) ~ 23 m)");
+    const float overhead_down[3] = {0, -1, 0}, zero[3] = {0, 0, 0}, nan_down[3] = {nan, -1, 0},
+                inf_down[3] = {0, -std::numeric_limits<float>::infinity(), 0};
+    Check(ac::ShadowReach(overhead_down) == ac::kShadowReachMin && ac::ShadowReach(zero) == ac::kShadowReachMin &&
+              ac::ShadowReach(nan_down) == ac::kShadowReachMin && ac::ShadowReach(inf_down) == ac::kShadowReachMin,
+          "shadow reach: an overhead, zero or non-finite sun takes the floor, never NaN");
+    const float horizon[3] = {0, 0, 1}, below[3] = {0.6f, 0.8f, 0};
+    Check(ac::ShadowReach(horizon) == ac::kShadowReachMax && ac::ShadowReach(below) == ac::kShadowReachMax,
+          "shadow reach: a sun at or below the horizon (tan <= 0) takes the ceiling");
+  }
+  {
+    // A view along +z, y up (near 1 m, far 200 m), its planes facing in;
+    // a 5-degree sun behind the camera travelling along low_down. A
+    // caster 200 m behind only fits inside swept out to the low sun's
+    // reach (clamped 400 m), not to the old fixed 120 m.
+    const float n2 = std::sqrt(2.0f);
+    const float rad5 = 5.0f * 3.14159265f / 180.0f;
+    const float low_down[3] = {0, -std::sin(rad5), std::cos(rad5)};
+    const float planes[24] = {0, 0, 1, -1,           0, 0, -1, 200,          1 / n2, 1 / n2, 0, 0,
+                              -1 / n2, 1 / n2, 0, 0,  0, 1 / n2, 1 / n2, 0,  0, 1 / n2, -1 / n2, 0};
+    const float behind_far[3] = {0, 0, -200};
+    Check(ac::KeptShadow(planes, behind_far, 1.0f, low_down, ac::ShadowReach(low_down)),
+          "shadows at a low sun: a caster 200 m behind kept with the reach the 5-degree sun gives");
+    Check(!ac::KeptShadow(planes, behind_far, 1.0f, low_down, ac::kShadowReachMin),
+          "shadows at a low sun: the same caster culled at the old fixed 120 m reach");
   }
   {
     const float cam[3] = {0, 0, 0}, at300[3] = {300, 0, 0}, at600[3] = {600, 0, 0};

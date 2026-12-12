@@ -42,10 +42,12 @@ void LogOnce(const rl::ListCounts& n) {
   static std::atomic<bool> logged{false};
   if (n.kept == 0 || logged.exchange(true)) return;
   std::fprintf(stderr,
-               "rt lights: the frame's light list goes to the renderer: %u records, %u lights (%u point, %u spot); "
+               "rt lights: the frame's light list goes to the renderer: %u records, %u lights (%u point, %u spot; "
+               "%u volumes, %u fillers, %u class-one); "
                "left out %u capsules, %u of other types, %u dark, %u invalid\n",
-               n.records, n.kept, n.kept - n.spots, n.spots, n.skipped[int(rl::Skip::Capsule)],
-               n.skipped[int(rl::Skip::OtherType)], n.skipped[int(rl::Skip::Dark)], n.skipped[int(rl::Skip::Invalid)]);
+               n.records, n.kept, n.kept - n.spots, n.spots, n.volumes, n.fillers, n.class_one,
+               n.skipped[int(rl::Skip::Capsule)], n.skipped[int(rl::Skip::OtherType)], n.skipped[int(rl::Skip::Dark)],
+               n.skipped[int(rl::Skip::Invalid)]);
 }
 
 // A gunshot's light (00AAC480, once a shot): a point light of colour
