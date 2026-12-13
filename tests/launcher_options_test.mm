@@ -439,6 +439,16 @@ void TestDenoiserDefault() {
   NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.denoise"];
   [d removePersistentDomainForName:@"launcher_options_test.denoise"];
   RegisterDefaults(d);
+  // The shared core both paths use: an explicit value wins, unset or
+  // empty defaults to ray tracing on under upscaling.
+  EXPECT(DenoiserOnCore("1", false, false));
+  EXPECT(!DenoiserOnCore("0", true, true));
+  EXPECT(!DenoiserOnCore("x", true, true));  // any other non-empty value: off
+  EXPECT(DenoiserOnCore(nullptr, true, true));
+  EXPECT(DenoiserOnCore("", true, true));
+  EXPECT(!DenoiserOnCore(nullptr, true, false));
+  EXPECT(!DenoiserOnCore(nullptr, false, true));
+  EXPECT(!DenoiserOnCore("", false, false));
   auto applied = [&] {
     ApplyOptions(d);
     const char* e = std::getenv("GTAIV_RT_DENOISE");

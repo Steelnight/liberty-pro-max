@@ -508,14 +508,19 @@ inline NSInteger RayTracingIndex(NSUserDefaults* d) {
 }
 
 // Whether the denoiser is on: an explicit GTAIV_RT_DENOISE wins ('1' on,
-// anything else off); unset, on only with ray tracing on under MetalFX
-// upscaling (the default ApplyOptions fills). `upscaling` is the caller's
-// MetalFXUpscaling(...), so the two fills in ApplyOptions and the launcher's
-// live state (launcher_mac.mm) key on the same witness.
+// any other non-empty value, e.g. '0', off); unset or empty, on only with
+// ray tracing on under MetalFX upscaling (the default ApplyOptions
+// fills). The pure core, shared by the defaults-based DenoiserOnFor below
+// (ApplyOptions) and the Mac launcher's live UI (launcher_mac.mm, ray
+// tracing and upscaling from its popups): callers supply `upscaling` from
+// MetalFXUpscaling(...) over their stored resp. live choices, so both
+// key on the same witness.
+inline bool DenoiserOnCore(const char* dn_env, bool rt_on, bool upscaling) {
+  if (dn_env && *dn_env) return *dn_env == '1';
+  return rt_on && upscaling;
+}
 inline bool DenoiserOnFor(NSUserDefaults* d, bool upscaling) {
-  const char* dn = std::getenv("GTAIV_RT_DENOISE");
-  if (dn && *dn) return *dn == '1';
-  return RayTracingIndex(d) > 0 && upscaling;
+  return DenoiserOnCore(std::getenv("GTAIV_RT_DENOISE"), RayTracingIndex(d) > 0, upscaling);
 }
 
 // The denoiser's input scale (RECOMP_RT_DENOISE_SCALE; below 1 the vendor

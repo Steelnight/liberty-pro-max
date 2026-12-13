@@ -1000,11 +1000,12 @@ static NSString* DefaultPlayerName() {
 // Ray tracing on a GPU with MetalFX's denoiser: the denoiser takes the
 // anti-aliasing's place (the renderer replaces it), so its choices are off
 // and the note says why. The denoiser itself, recomputed here from the
-// live choices (so changing them cannot leave it stale; ApplyOptions
-// re-derives the same from the stored choices at Play): on when
-// GTAIV_RT_DENOISE=1 asks for it, else by default only under MetalFX
-// upscaling with ray tracing on (at native resolution it costs about what
-// the upscaler saves); an explicit '0' keeps it off.
+// live choices (so changing them cannot leave it stale) through
+// DenoiserOnCore, the same decision ApplyOptions re-derives from the
+// stored choices at Play: an explicit GTAIV_RT_DENOISE wins ('1' on, any
+// other non-empty value off); unset or empty, on only with ray tracing on
+// under MetalFX upscaling (at native resolution it costs about what the
+// upscaler saves). The GPU support gates below are this UI's alone.
 - (void)rayTracingChanged:(id)sender {
   // The AA/scale handlers now end here, including during build before the
   // later popups exist: a nil in the @[...] below throws, so leave it to
@@ -1014,7 +1015,7 @@ static NSString* DefaultPlayerName() {
   const bool upscaling = MetalFXUpscaling(self.antialiasing.indexOfSelectedItem, self.metalfxScale.selectedTag,
                                           self.metalfxCustomPercent);
   self.denoiser = recomp::gfx::RtSupportedHere() && recomp::gfx::RtDenoiseSupported(MTLCreateSystemDefaultDevice()) &&
-                  ((dn && *dn == '1') || ((!dn || !*dn) && self.rayTracing.indexOfSelectedItem > 0 && upscaling));
+                  DenoiserOnCore(dn, self.rayTracing.indexOfSelectedItem > 0, upscaling);
   const BOOL replaced = self.denoiser && self.rayTracing.indexOfSelectedItem > 0;
   for (NSPopUpButton* p in @[ self.antialiasing, self.metalfxScale, self.sharpening ]) p.enabled = !replaced;
   self.metalfxCustom.enabled = self.metalfxCustomField.enabled = self.metalfxCustomUnit.enabled = !replaced;
