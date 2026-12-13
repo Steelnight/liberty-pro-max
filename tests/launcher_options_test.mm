@@ -439,6 +439,16 @@ void TestDenoiserDefault() {
   NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.denoise"];
   [d removePersistentDomainForName:@"launcher_options_test.denoise"];
   RegisterDefaults(d);
+  // The shared core both paths use: an explicit value wins, unset or
+  // empty defaults to ray tracing on under upscaling.
+  EXPECT(DenoiserOnCore("1", false, false));
+  EXPECT(!DenoiserOnCore("0", true, true));
+  EXPECT(!DenoiserOnCore("x", true, true));  // any other non-empty value: off
+  EXPECT(DenoiserOnCore(nullptr, true, true));
+  EXPECT(DenoiserOnCore("", true, true));
+  EXPECT(!DenoiserOnCore(nullptr, true, false));
+  EXPECT(!DenoiserOnCore(nullptr, false, true));
+  EXPECT(!DenoiserOnCore("", false, false));
   auto applied = [&] {
     ApplyOptions(d);
     const char* e = std::getenv("GTAIV_RT_DENOISE");
@@ -485,6 +495,78 @@ void TestDenoiserDefault() {
   EXPECT(applied() == "1");  // an empty shell value is unset: the default applies
   unsetenv("GTAIV_RT_DENOISE");
   [d removePersistentDomainForName:@"launcher_options_test.denoise"];
+}
+
+// The denoiser's input scale: 0.75 only at native resolution with the
+// denoiser on and no value of the player's own; an explicit value, the
+// denoiser off, or MetalFX upscaling (the input already reduced) leave
+// RECOMP_RT_DENOISE_SCALE alone (the vendor's full-size default). Empty
+// counts as unset, as for GTAIV_RT_DENOISE. Through ApplyOptions too: at
+// native the denoiser is on only when asked ('1'), under upscaling by
+// default — and there the scale stays unset however the denoiser got on.
+// A scale this launcher filled does not survive the next launch in the
+// same process (native, then upscaling); a shell-set one does.
+void TestDenoiseScaleDefault() {
+  auto scaleIs = [](const char* env_scale, bool denoiser_on, bool upscaling, const char* want) {
+    const char* got = DenoiseScaleDefault(env_scale, denoiser_on, upscaling);
+    return want ? got && std::strcmp(got, want) == 0 : got == nullptr;
+  };
+  EXPECT(scaleIs(nullptr, true, false, "0.75"));   // native, denoiser on
+  EXPECT(scaleIs("", true, false, "0.75"));        // empty is unset
+  EXPECT(scaleIs(nullptr, true, true, nullptr));   // upscaling: already reduced
+  EXPECT(scaleIs(nullptr, false, false, nullptr)); // denoiser off
+  EXPECT(scaleIs(nullptr, false, true, nullptr));
+  EXPECT(scaleIs("0.5", true, false, nullptr));  // the player's own wins
+  EXPECT(scaleIs("1", true, false, nullptr));
+
+  NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"launcher_options_test.denoisescale"];
+  [d removePersistentDomainForName:@"launcher_options_test.denoisescale"];
+  RegisterDefaults(d);
+  auto applied = [&] {
+    ApplyOptions(d);
+    const char* e = std::getenv("RECOMP_RT_DENOISE_SCALE");
+    return std::string(e ? e : "(unset)");
+  };
+  auto set = [&](NSInteger rt, NSInteger aa, NSInteger scale, NSInteger percent) {
+    [d setInteger:rt forKey:kRayTracingKey];
+    [d setInteger:aa forKey:kAntiAliasingKey];
+    [d setInteger:scale forKey:kMetalFXScaleKey];
+    [d setInteger:percent forKey:kMetalFXCustomScaleKey];
+  };
+  unsetenv("RECOMP_RT_DENOISE_SCALE");
+  setenv("GTAIV_RT_DENOISE", "1", 1);
+  set(1, 2, 0, 85);
+  EXPECT(applied() == "0.75");  // native, asked for: the cheaper denoise
+  // The real sequence in one process, with no manual unset of the scale
+  // between plays: the filled 0.75 must not survive into the upscaling
+  // launch, or the vendor would reduce the already-reduced input again.
+  unsetenv("GTAIV_RT_DENOISE");
+  set(1, 2, 1, 85);
+  EXPECT(applied() == "(unset)");  // upscaling (denoiser on by default): full price
+  EXPECT(std::string(std::getenv("GTAIV_RT_DENOISE") ?: "") == "1");
+  // A shell-set scale is not the launcher's fill: preserved across both.
+  setenv("RECOMP_RT_DENOISE_SCALE", "0.5", 1);
+  setenv("GTAIV_RT_DENOISE", "1", 1);
+  set(1, 2, 0, 85);
+  EXPECT(applied() == "0.5");  // native, asked for: the player's own wins
+  set(1, 2, 1, 85);
+  EXPECT(applied() == "0.5");  // upscaling: still the player's own
+  unsetenv("RECOMP_RT_DENOISE_SCALE");
+  unsetenv("GTAIV_RT_DENOISE");
+  set(1, 2, 0, 85);
+  EXPECT(applied() == "(unset)");  // native, denoiser off by default: nothing to scale
+  setenv("GTAIV_RT_DENOISE", "0", 1);
+  set(1, 2, 0, 85);
+  EXPECT(applied() == "(unset)");  // an explicit 0 wins for the scale too
+  setenv("GTAIV_RT_DENOISE", "1", 1);
+  setenv("RECOMP_RT_DENOISE_SCALE", "0.5", 1);
+  set(1, 3, 0, 100);
+  EXPECT(applied() == "0.5");  // the player's own scale is never overwritten
+  setenv("RECOMP_RT_DENOISE_SCALE", "", 1);
+  EXPECT(applied() == "0.75");  // an empty shell value is unset: the default applies
+  unsetenv("RECOMP_RT_DENOISE_SCALE");
+  unsetenv("GTAIV_RT_DENOISE");
+  [d removePersistentDomainForName:@"launcher_options_test.denoisescale"];
 }
 
 // The one move to storing only changes: what earlier versions stored on
@@ -598,6 +680,7 @@ int main() {
     TestLauncherLanguage();
     TestRayTracing();
     TestDenoiserDefault();
+    TestDenoiseScaleDefault();
   }
   if (g_failures) return 1;
   std::puts("launcher_options_test: ok");
