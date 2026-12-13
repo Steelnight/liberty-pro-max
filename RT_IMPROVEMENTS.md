@@ -240,3 +240,30 @@ fill (0.75) is removed — `ApplyOptions` no longer sets or unsets that
 variable. The vendor env path remains honored when a player sets it
 explicitly. The upscaling-regime default (`GTAIV_RT_DENOISE` on under
 MetalFX upscaling) is unchanged, but was not measured in this bench.
+
+### Denoise A/B knobs (2026-12-13, continued)
+
+Vendor env knobs added (`RECOMP_RT_DENOISE_NO_DILATE`,
+`RECOMP_RT_DENOISE_NO_JITTER`, defaults unchanged), same bench scene,
+60 consecutive frames, masked static-pixel temporal std (mask from
+denoise-off run), frame-mean luminance:
+
+| Config | Masked std mean/median | Frame-mean |
+|---|---|---|
+| Denoise 1.0 (baseline) | 0.709 / 0.423 | 100.21 |
+| + NO_DILATE | 0.934 / 0.528 | 100.20 |
+| + NO_JITTER | 0.314 / 0.340 | 100.30 |
+| Denoise off (baseline) | 0.160 / 0.000 | 98.34 |
+
+Findings: reactive dilation helps (removing it worsened variance);
+scene jitter interaction is the main excess-variance source (zeroing
+jitter recovers ~75% of the gap) but NO_JITTER still does not beat the
+off baseline, and it carries a confound — RT accumulation loses its
+per-frame sampling diversity, so part of the gain may be frozen noise
+rather than cleaner filtering (spatial grain metrics were unchanged,
+which neither confirms nor rules this out). Neither knob is defaulted
+on; they remain investigation tools. The +1.9 lum auto-exposure shift
+persists in every denoise arm (pinning exposure measured worse and was
+reverted). Conclusion unchanged: full-resolution denoising is not
+shipped by default on this GPU/scene; the native-res scale fill was
+removed, the upscaling-regime default remains unmeasured.
