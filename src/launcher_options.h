@@ -523,22 +523,6 @@ inline bool DenoiserOnFor(NSUserDefaults* d, bool upscaling) {
   return DenoiserOnCore(std::getenv("GTAIV_RT_DENOISE"), RayTracingIndex(d) > 0, upscaling);
 }
 
-// The denoiser's input scale (RECOMP_RT_DENOISE_SCALE; below 1 the vendor
-// denoiser works on a smaller image and returns a full-size result): at
-// native resolution a full-price denoise costs about what the upscaler
-// saves, and the denoiser's internal passes dominate its cost, so it runs
-// at 0.75 — a quarter smaller each way, ~56% of the pixels, gentler on
-// full-resolution output than 0.5 where the result is shown unscaled.
-// Under MetalFX upscaling the input is already below native, so no second
-// reduction. Returns nullptr (leave the variable alone: the vendor
-// default, full size) when the player's own value is set (unset or empty
-// only counts as unset), the denoiser is off, or upscaling already
-// shrinks the input: an explicit value always wins.
-inline const char* DenoiseScaleDefault(const char* env_scale, bool denoiser_on, bool upscaling) {
-  if (env_scale && *env_scale) return nullptr;
-  return denoiser_on && !upscaling ? "0.75" : nullptr;
-}
-
 // The options as the game reads them: environment variables of this process.
 // frameGenMode is the mode in force this launch: production callers pass
 // it (the Mac: supported ? stored : 0; iOS/tvOS: 0, they offer none); -1
@@ -637,30 +621,9 @@ void ApplyOptions(NSUserDefaults* d, NSInteger frameGenMode = -1) {
                                           [d integerForKey:kMetalFXCustomScaleKey]);
   if (const char* dn = std::getenv("GTAIV_RT_DENOISE"); (!dn || !*dn) && DenoiserOnFor(d, upscaling))
     setenv("GTAIV_RT_DENOISE", "1", 1);
-  // Its input scale at native resolution (DenoiseScaleDefault): cheaper
-  // where a full-size denoise hurts most, full-price under upscaling where
-  // the input is already reduced. Only the unset case is filled, and a
-  // shell value is never removed — but a value this launcher filled in an
-  // earlier launch of this process must not be mistaken for one: if the
-  // environment still holds exactly what we filled (and not the value
-  // that was there before our first fill), drop it before re-deriving, so
-  // this launch gets the scale its own choices imply, not a stale one.
-  static std::string filledScale;
-  static std::string shellScale;
-  static bool shellCaptured = false;
-  if (const char* cur = std::getenv("RECOMP_RT_DENOISE_SCALE");
-      !filledScale.empty() && cur && filledScale == cur && shellScale != cur)
-    unsetenv("RECOMP_RT_DENOISE_SCALE");
-  if (const char* scale = DenoiseScaleDefault(std::getenv("RECOMP_RT_DENOISE_SCALE"), DenoiserOnFor(d, upscaling),
-                                              upscaling)) {
-    if (!shellCaptured) {
-      shellCaptured = true;
-      const char* before = std::getenv("RECOMP_RT_DENOISE_SCALE");
-      shellScale = before ? before : "";
-    }
-    setenv("RECOMP_RT_DENOISE_SCALE", scale, 1);
-    filledScale = scale;
-  }
+  // RECOMP_RT_DENOISE_SCALE is not written here: the vendor denoiser
+  // honors a value set explicitly by the player, and the launcher imposes
+  // no scale of its own in either regime.
   setenv("GTAIV_CONTINUE", [d boolForKey:kContinueKey] ? "1" : "0", 1);
   // The game's process reads the system's language itself (main.cpp).
   setenv("GTAIV_SYSTEM_LANGUAGE", [d boolForKey:kSystemLanguageKey] ? "1" : "0", 1);
