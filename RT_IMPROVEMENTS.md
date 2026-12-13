@@ -222,3 +222,21 @@ temporally accumulated sun mask) and, with auto exposure, a systematic
 resolution, on under MetalFX upscaling where its cost replaces the
 upscaler's. A moving-camera ghosting test was not done (bench camera is
 static; ambient traffic moves but does not separate the configs).
+
+### Moving-content metrics and native-default removal (2026-12-13, continued)
+
+Same outdoor bench (3024x1964, save loaded), static camera with ambient
+traffic moving; no input injection was available (AppleScript/CGEvent
+blocked in this environment), so no moving-camera playtest. Motion-pixel
+fraction 2.3% off / 5.4% @1.0 / 4.1% @0.75; lag1/lag5 change ratio
+0.234 / 0.286 / 0.257; trail residual 6.8 / 8.6 / 7.3 lum (off / @1.0 /
+@0.75 in each list). With the masked temporal std above (0.160 off vs
+0.709 @1.0 / 0.404 @0.75) and +39 ms GPU @1.0 / +24 ms @0.75, the
+denoiser at native resolution loses on temporal stability, moving
+content, and cost.
+
+Decision: the launcher's native-resolution `RECOMP_RT_DENOISE_SCALE`
+fill (0.75) is removed — `ApplyOptions` no longer sets or unsets that
+variable. The vendor env path remains honored when a player sets it
+explicitly. The upscaling-regime default (`GTAIV_RT_DENOISE` on under
+MetalFX upscaling) is unchanged, but was not measured in this bench.
