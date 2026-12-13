@@ -267,3 +267,26 @@ persists in every denoise arm (pinning exposure measured worse and was
 reverted). Conclusion unchanged: full-resolution denoising is not
 shipped by default on this GPU/scene; the native-res scale fill was
 removed, the upscaling-regime default remains unmeasured.
+
+### Jitter decoupling A/B (2026-12-13, continued)
+
+`RECOMP_RT_DENOISE_DECOUPLE_JITTER=1` zeroes jitter only to the denoise
+guides/scaler (scene/RT/TAA jitter untouched; motion vectors carry no
+jitter term). Same bench protocol, masked static-pixel temporal std:
+
+| Config | Masked std mean/median | Frame-mean |
+|---|---|---|
+| Denoise 1.0 + DECOUPLE | 11.861 / 6.633 | 104.27 |
+| Denoise 0.75 + DECOUPLE | 0.416 / 0.300 | 98.91 |
+| Denoise off (baseline) | 0.160 / 0.000 | 98.34 |
+
+Decoupling is refuted: at 1.0 the scaler is told zero jitter while the
+scene samples jitter ±0.5 px, so reprojection is wrong by a
+frame-varying amount and history thrashes; at 0.75 it is neutral
+(0.416 vs 0.404 undecoupled). Combined with NO_JITTER (0.314, frozen-
+sampling confound), the excess variance tracks the jittered input
+itself, not the consumers' jitter plumbing. Neither variant beats the
+0.160 off baseline, so neither ships as default; both knobs remain
+env-gated investigation tools. Full-resolution denoising on this
+GPU/scene remains refuted; defaults unchanged (off at native, on under
+upscaling where it replaces the upscaler).
