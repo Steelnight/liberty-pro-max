@@ -197,3 +197,28 @@ scaler 1:1 at reduced absolute size and upsamples ourselves.
 Visual: vendor `GTAIV_SHOT_*` frame captures at 1.0/0.75/0.5 are
 indistinguishable in the test scene (dim interior, static camera);
 temporal noise benefits need a moving-camera playtest to judge.
+
+### Outdoor bench temporal A/B (2026-12-13, continued)
+
+Bench scene (`GTAIV_BENCH=-421.9,1494,18.9,90,13,1`, sun + reflections in
+frame), 60 consecutive presented frames each, static-pixel mask = pixels
+with temporal std < 0.5 in the denoise-off run (91% of pixels):
+
+| Config | Masked temporal std (mean / median) | Frame-mean lum |
+|---|---|---|
+| Denoise off (TAA on) | 0.160 / 0.000 | 98.34 |
+| Denoise off, AA off | 0.169 / 0.000 | 98.63 |
+| Denoise 1.0 (auto exposure) | 0.709 / 0.423 | 100.21 |
+| Denoise 0.75 | 0.404 / 0.340 | 99.11 |
+| Denoise 1.0, exposure pinned | 7.743 / 2.936 | 103.03 |
+
+Verdict: at full resolution on this GPU/scene the denoiser does **not**
+improve temporal stability over the shipped off configuration — it
+adds variance (jittered sampling + history rejection vs an already
+temporally accumulated sun mask) and, with auto exposure, a systematic
++1.9/255 brightness shift. Pinning exposure measured far worse
+(reverted). The cost side is real too (+39 ms GPU at 1.0, +24 ms at
+0.75, §above). Shipped defaults therefore stand: denoiser off at native
+resolution, on under MetalFX upscaling where its cost replaces the
+upscaler's. A moving-camera ghosting test was not done (bench camera is
+static; ambient traffic moves but does not separate the configs).
