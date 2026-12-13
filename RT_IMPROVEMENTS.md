@@ -170,3 +170,30 @@ Vendor kernel internals line-by-line (`rt_shadow.mm`/`rt_reflection.mm`
 MSL bodies) — inventoried constants and envs only. FusionFix shader path
 through RT (explicitly unpatched, `src/sun_shadow_tokens.h:25-28`).
 iPad/iPhone/TV: RT is Mac-only (`docs/known-issues.md:11-14`).
+
+## Measured follow-up (2026-12-13, in-game, M5, 3024x1964)
+
+Setup: Metal backend (`GTAIV_GFX=metal` — the default SDL_GPU backend does
+not trace), save loaded (`GTAIV_CONTINUE=1`), static camera on foot,
+identical traced work in every run (126 instances, 5,939,136 reflection
+pixels, ~1.49M many-light rays). Denoiser engaged 1.00 lit scenes/frame,
+0 history resets in all denoise runs.
+
+| Config | GPU busy | Main frame | Denoise cost vs off |
+|---|---|---|---|
+| RT reflections, denoise off | 12.6 ms | 12.7 ms | — |
+| + MetalFX denoise scale 1.0 | 51.5 ms | 56.3 ms | +38.9 ms GPU |
+| + denoise scale 0.75 | 36.6 ms | 36.7 ms | +24.0 ms GPU |
+| + denoise scale 0.5 | 24.7 ms | 24.9 ms | +12.1 ms GPU |
+
+Attribution (RECOMP_GPU_PASSES): our own denoise passes are negligible
+(motion 0.20 ms, guides/masks <0.4 ms); ~36.6 ms at scale 1.0 sits inside
+MetalFX's own encode (inherited by the next pass). At reduced scales the
+same slot scales with pixel count (21.6 ms @0.75, 10.0 ms @0.5, including
+the upsample kernel). This GPU reports MetalFX input scales 1 to 3, so
+scaler-native sub-1 input is unavailable; the shipped path runs the
+scaler 1:1 at reduced absolute size and upsamples ourselves.
+
+Visual: vendor `GTAIV_SHOT_*` frame captures at 1.0/0.75/0.5 are
+indistinguishable in the test scene (dim interior, static camera);
+temporal noise benefits need a moving-camera playtest to judge.
