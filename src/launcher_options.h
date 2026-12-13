@@ -634,14 +634,28 @@ void ApplyOptions(NSUserDefaults* d, NSInteger frameGenMode = -1) {
     setenv("GTAIV_RT_DENOISE", "1", 1);
   // Its input scale at native resolution (DenoiseScaleDefault): cheaper
   // where a full-size denoise hurts most, full-price under upscaling where
-  // the input is already reduced. Only the unset case is filled and a
-  // shell value is never removed — the same caveat as the fill above: a
-  // filled value stays in this process's environment, so a later choice in
-  // the same session (upscaling on, denoiser off) cannot tell it from a
-  // shell value and it remains until the process restarts.
+  // the input is already reduced. Only the unset case is filled, and a
+  // shell value is never removed — but a value this launcher filled in an
+  // earlier launch of this process must not be mistaken for one: if the
+  // environment still holds exactly what we filled (and not the value
+  // that was there before our first fill), drop it before re-deriving, so
+  // this launch gets the scale its own choices imply, not a stale one.
+  static std::string filledScale;
+  static std::string shellScale;
+  static bool shellCaptured = false;
+  if (const char* cur = std::getenv("RECOMP_RT_DENOISE_SCALE");
+      !filledScale.empty() && cur && filledScale == cur && shellScale != cur)
+    unsetenv("RECOMP_RT_DENOISE_SCALE");
   if (const char* scale = DenoiseScaleDefault(std::getenv("RECOMP_RT_DENOISE_SCALE"), DenoiserOnFor(d, upscaling),
-                                              upscaling))
+                                              upscaling)) {
+    if (!shellCaptured) {
+      shellCaptured = true;
+      const char* before = std::getenv("RECOMP_RT_DENOISE_SCALE");
+      shellScale = before ? before : "";
+    }
     setenv("RECOMP_RT_DENOISE_SCALE", scale, 1);
+    filledScale = scale;
+  }
   setenv("GTAIV_CONTINUE", [d boolForKey:kContinueKey] ? "1" : "0", 1);
   // The game's process reads the system's language itself (main.cpp).
   setenv("GTAIV_SYSTEM_LANGUAGE", [d boolForKey:kSystemLanguageKey] ? "1" : "0", 1);

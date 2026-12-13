@@ -494,6 +494,8 @@ void TestDenoiserDefault() {
 // counts as unset, as for GTAIV_RT_DENOISE. Through ApplyOptions too: at
 // native the denoiser is on only when asked ('1'), under upscaling by
 // default — and there the scale stays unset however the denoiser got on.
+// A scale this launcher filled does not survive the next launch in the
+// same process (native, then upscaling); a shell-set one does.
 void TestDenoiseScaleDefault() {
   auto scaleIs = [](const char* env_scale, bool denoiser_on, bool upscaling, const char* want) {
     const char* got = DenoiseScaleDefault(env_scale, denoiser_on, upscaling);
@@ -525,16 +527,24 @@ void TestDenoiseScaleDefault() {
   setenv("GTAIV_RT_DENOISE", "1", 1);
   set(1, 2, 0, 85);
   EXPECT(applied() == "0.75");  // native, asked for: the cheaper denoise
-  unsetenv("RECOMP_RT_DENOISE_SCALE");
+  // The real sequence in one process, with no manual unset of the scale
+  // between plays: the filled 0.75 must not survive into the upscaling
+  // launch, or the vendor would reduce the already-reduced input again.
   unsetenv("GTAIV_RT_DENOISE");
   set(1, 2, 1, 85);
   EXPECT(applied() == "(unset)");  // upscaling (denoiser on by default): full price
   EXPECT(std::string(std::getenv("GTAIV_RT_DENOISE") ?: "") == "1");
+  // A shell-set scale is not the launcher's fill: preserved across both.
+  setenv("RECOMP_RT_DENOISE_SCALE", "0.5", 1);
+  setenv("GTAIV_RT_DENOISE", "1", 1);
+  set(1, 2, 0, 85);
+  EXPECT(applied() == "0.5");  // native, asked for: the player's own wins
+  set(1, 2, 1, 85);
+  EXPECT(applied() == "0.5");  // upscaling: still the player's own
   unsetenv("RECOMP_RT_DENOISE_SCALE");
   unsetenv("GTAIV_RT_DENOISE");
   set(1, 2, 0, 85);
   EXPECT(applied() == "(unset)");  // native, denoiser off by default: nothing to scale
-  unsetenv("RECOMP_RT_DENOISE_SCALE");
   setenv("GTAIV_RT_DENOISE", "0", 1);
   set(1, 2, 0, 85);
   EXPECT(applied() == "(unset)");  // an explicit 0 wins for the scale too
